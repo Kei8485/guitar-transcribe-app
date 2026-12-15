@@ -45,7 +45,11 @@ function createStudioSettings(opts: {
   settings.display.layoutMode = alphaTab.LayoutMode.Page;
   settings.display.staveProfile = alphaTab.StaveProfile.Tab;
   settings.display.barsPerRow = opts.barsPerRow;
-  settings.display.scale = 1.0;
+  settings.display.scale = 1.05;
+  settings.display.stretchForce = 1.35;
+
+  // Hide redundant inline tempo mark (already shown in header) so it never collides with H/P/sl.
+  settings.notation.elements.set(alphaTab.NotationElement.EffectTempo, false);
 
   // Typography: Inter + JetBrains Mono for crisp fret numbers
   settings.display.resources.tablatureFont = new alphaTab.model.Font('JetBrains Mono', 13, alphaTab.model.FontStyle.Plain, alphaTab.model.FontWeight.Bold);
@@ -142,7 +146,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     const settings = createStudioSettings({
       enablePlayer: true,
       scrollEl,
-      barsPerRow: usePlayerStore.getState().trackView === 'both' ? 2 : 4,
+      barsPerRow: usePlayerStore.getState().trackView === 'both' ? 2 : 3,
     });
 
     const api = new alphaTab.AlphaTabApi(el, settings);
@@ -213,7 +217,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     const api = primaryApiRef.current;
     if (!api) return;
     setIsScoreRendering(true);
-    api.settings.display.barsPerRow = trackView === 'both' ? 2 : 4;
+    api.settings.display.barsPerRow = trackView === 'both' ? 2 : 3;
     api.updateSettings();
     // In 'both' mode, load both tracks into primary synth so both guitars play aloud,
     // while primary renders track 0 (Lead) visually and secondary renders Rhythm beside it.
@@ -330,7 +334,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         {isScoreRendering ? 'Rendering tablature' : ''}
       </p>
 
-      <div className={isSplit ? 'max-w-[1440px] mx-auto' : 'max-w-6xl mx-auto'}>
+      <div className={isSplit ? 'max-w-[1440px] mx-auto' : 'max-w-7xl mx-auto'}>
         {isScoreRendering && <TabSkeleton />}
 
         <div

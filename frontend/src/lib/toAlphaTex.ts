@@ -8,31 +8,35 @@ function formatNoteEffects(n: Note): string {
   if (n.bend) fx.push(`b (0 ${n.bend})`);
   if (n.harmonic === 'pinch') fx.push('ph');
   if (n.harmonic === 'natural') fx.push('nh');
-  if (n.vibrato) fx.push('v');
-  if (n.palmMute) fx.push('pm');
   return fx.length > 0 ? `{${fx.join(' ')}}` : '';
 }
 
-function formatBeat(beat: Beat): string {
+function formatBeatEffects(beat: Beat): string {
   const mods: string[] = [];
   if (beat.dotted) mods.push('d');
   if (beat.tuplet === 3) mods.push('tu 3');
-  const modSuffix = mods.length > 0 ? `{${mods.join(' ')}}` : '';
+  if (beat.notes.some((n) => n.vibrato)) mods.push('v');
+  if (beat.notes.some((n) => n.palmMute)) mods.push('pm');
+  return mods.length > 0 ? `{${mods.join(' ')}}` : '';
+}
+
+function formatBeat(beat: Beat): string {
+  const beatFx = formatBeatEffects(beat);
 
   if (beat.rest || beat.notes.length === 0) {
-    return `r.${beat.duration}${modSuffix}`;
+    return `r.${beat.duration}${beatFx}`;
   }
 
   if (beat.notes.length === 1) {
     const n = beat.notes[0];
-    // AlphaTex: fret.string.duration{effects} (string 1 = high e, 6 = low E)
-    return `${n.fret}.${n.string}.${beat.duration}${formatNoteEffects(n)}${modSuffix}`;
+    // AlphaTex: fret.string{noteEffects}.duration{beatEffects} (string 1 = high e, 6 = low E)
+    return `${n.fret}.${n.string}${formatNoteEffects(n)}.${beat.duration}${beatFx}`;
   }
 
   const chordNotes = beat.notes
     .map((n) => `${n.fret}.${n.string}${formatNoteEffects(n)}`)
     .join(' ');
-  return `(${chordNotes}).${beat.duration}${modSuffix}`;
+  return `(${chordNotes}).${beat.duration}${beatFx}`;
 }
 
 function formatTrack(track: Track, score: Score): string {

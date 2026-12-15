@@ -187,10 +187,12 @@ body {
 }
 
 .at-cursor-beat {
-  background: var(--accent-blue-bright);
-  width: 2.5px !important;
+  background: var(--accent-blue-bright) !important;
+  width: 3px !important;
+  border: none !important;
   border-radius: 2px;
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.55);
+  opacity: 1 !important;
+  box-shadow: 0 0 10px rgba(96, 165, 250, 0.75);
 }
 
 .at-highlight * {
@@ -217,7 +219,7 @@ body {
 }
 
 .skeleton-bar {
-  background-color: var(--skeleton-tone);
+  background-color: #232832;
   border-radius: 4px;
 }
 
@@ -225,13 +227,12 @@ body {
   .skeleton-bar {
     background-image: linear-gradient(
       110deg,
-      transparent 25%,
-      var(--skeleton-highlight) 50%,
-      transparent 75%
+      #232832 25%,
+      #363e4f 50%,
+      #232832 75%
     );
     background-size: 200% 100%;
-    background-attachment: fixed;
-    animation: skeleton-sweep 1.8s linear infinite;
+    animation: skeleton-sweep 1.5s linear infinite;
   }
 }
 

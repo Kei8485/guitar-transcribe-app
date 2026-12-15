@@ -1,0 +1,50 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Audio, video & generated artifacts
+uploads/
+outputs/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.opus
+*.m4a
+*.mp4
+*.mov
+*.webm
+*.mid
+*.midi
+*.gp
+*.gp5
+
+# AI model weights & checkpoints
+models/
+*.ckpt
+*.pth
+*.onnx
+*.pt
+*.safetensors
+*.bin
+
+# OS / Editor
+.DS_Store
+Thumbs.db

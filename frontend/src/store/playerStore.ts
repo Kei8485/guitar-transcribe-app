@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { DEMO_SCORE } from '../data/demoScore';
+import type { MetronomeSoundMode } from '../lib/metronome';
 import type { FretLabelMode, ScaleType, Score, TrackViewMode } from '../types/score';
 
 export type FretNoteMarker = {
@@ -33,6 +34,13 @@ type PlayerState = {
   fretboardView: 'box' | 'full';
   fretboardHeight: number;
 
+  metronomeEnabled: boolean;
+  metronomeVolume: number; // 0..1
+  metronomeMode: MetronomeSoundMode;
+  countInEnabled: boolean;
+  countInBeat: number | null; // 1..4 while counting in
+  currentBeatInBar: number; // 1..4 for visual indicator
+
   setTrackView: (view: TrackViewMode) => void;
   setIsPlaying: (playing: boolean) => void;
   setIsPlayerReady: (ready: boolean) => void;
@@ -52,6 +60,13 @@ type PlayerState = {
   setFretLabelMode: (mode: FretLabelMode) => void;
   setFretboardView: (view: 'box' | 'full') => void;
   setFretboardHeight: (height: number) => void;
+
+  setMetronomeEnabled: (enabled: boolean) => void;
+  setMetronomeVolume: (volume: number) => void;
+  setMetronomeMode: (mode: MetronomeSoundMode) => void;
+  setCountInEnabled: (enabled: boolean) => void;
+  setCountInBeat: (beat: number | null) => void;
+  setCurrentBeatInBar: (beat: number) => void;
 };
 
 export const usePlayerStore = create<PlayerState>((set) => ({
@@ -78,6 +93,13 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   fretLabelMode: 'fret',
   fretboardView: 'full',
   fretboardHeight: 205,
+
+  metronomeEnabled: false,
+  metronomeVolume: 0.75,
+  metronomeMode: 'click',
+  countInEnabled: false,
+  countInBeat: null,
+  currentBeatInBar: 1,
 
   setTrackView: (trackView) => set({ trackView }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
@@ -109,4 +131,12 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setFretboardView: (fretboardView) => set({ fretboardView }),
   setFretboardHeight: (fretboardHeight) =>
     set({ fretboardHeight: Math.max(150, Math.min(320, fretboardHeight)) }),
+
+  setMetronomeEnabled: (metronomeEnabled) => set({ metronomeEnabled }),
+  setMetronomeVolume: (metronomeVolume) =>
+    set({ metronomeVolume: Math.max(0, Math.min(1, metronomeVolume)) }),
+  setMetronomeMode: (metronomeMode) => set({ metronomeMode }),
+  setCountInEnabled: (countInEnabled) => set({ countInEnabled }),
+  setCountInBeat: (countInBeat) => set({ countInBeat }),
+  setCurrentBeatInBar: (currentBeatInBar) => set({ currentBeatInBar }),
 }));

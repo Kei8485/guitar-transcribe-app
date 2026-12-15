@@ -1,4 +1,5 @@
 import {
+  ChevronUp,
   GripHorizontal,
   Loader2,
   PanelBottom,
@@ -6,9 +7,12 @@ import {
   Play,
   Repeat,
   RotateCcw,
+  Timer,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { metronome, type MetronomeSoundMode } from '../lib/metronome';
 import { usePlayerStore } from '../store/playerStore';
 
 type TransportBarProps = {
@@ -50,10 +54,35 @@ export function TransportBar({
     toggleFretboard,
     fretboardHeight,
     setFretboardHeight,
+    metronomeEnabled,
+    metronomeVolume,
+    metronomeMode,
+    countInEnabled,
+    countInBeat,
+    currentBeatInBar,
+    setMetronomeEnabled,
+    setMetronomeVolume,
+    setMetronomeMode,
+    setCountInEnabled,
   } = usePlayerStore();
+
+  const [metroOpen, setMetroOpen] = useState(false);
+  const metroMenuRef = useRef<HTMLDivElement | null>(null);
 
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(fretboardHeight);
+
+  // Close metronome popover when clicking outside
+  useEffect(() => {
+    if (!metroOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (metroMenuRef.current && !metroMenuRef.current.contains(e.target as Node)) {
+        setMetroOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [metroOpen]);
 
   const handleResizePointerDown = (e: React.PointerEvent) => {
     if (!showFretboard) return;
@@ -72,8 +101,15 @@ export function TransportBar({
     dragStartY.current = null;
   };
 
+  const handleToggleMetronome = () => {
+    const next = !metronomeEnabled;
+    if (next) void metronome.preload();
+    else metronome.stopVoice();
+    setMetronomeEnabled(next);
+  };
+
   return (
-    <div className="shrink-0 bg-[#191c21] border-y border-[#2b303a] select-none">
+    <div className="shrink-0 bg-[#191c21] border-y border-[#2b303a] select-none relative z-20">
       {/* Subtle resize handle for fretboard dock */}
       {showFretboard && (
         <div
@@ -119,7 +155,9 @@ export function TransportBar({
               className="h-8 px-3 rounded-md flex items-center justify-center gap-1.5 bg-[#3b82f6] hover:bg-[#2563eb] active:scale-95 text-white text-xs font-semibold transition-all duration-150 cursor-pointer"
               title="Play / Pause (Space)"
             >
-              {isPlaying ? (
+              {countInBeat !== null ? (
+                <span className="font-mono tabular-nums px-1">Count {countInBeat}</span>
+              ) : isPlaying ? (
                 <>
                   <Pause className="w-3.5 h-3.5 fill-current" />
                   <span>Pause</span>
@@ -150,7 +188,7 @@ export function TransportBar({
           </span>
         </div>
 
-        {/* Center: Loop + Speed */}
+        {/* Center: Loop + Speed + Metronome */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -169,7 +207,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={onLoopPhrase}
-            className="px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-xs font-medium text-[#e2e8f0] hover:text-white hover:bg-[#2a303a] transition-colors cursor-pointer"
+            className="px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-xs font-medium text-[#e2e8f0] hover:text-white hover:bg-[#2a303a] transition-colors cursor-pointer hidden sm:inline-flex"
             title="Loop current phrase"
           >
             Loop phrase
@@ -204,12 +242,156 @@ export function TransportBar({
               ))}
             </select>
           </div>
+
+          {/* Metronome Split Toggle + Settings Popover */}
+          <div className="relative" ref={metroMenuRef}>
+            <div className="flex items-center">
+              <button
+                type="button"
+                onClick={handleToggleMetronome}
+                className={`h-8 px-2.5 rounded-l-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+                  metronomeEnabled
+                    ? 'bg-[#3b82f6]/20 border-[#60a5fa]/55 text-[#bfdbfe]'
+                    : 'bg-[#22262e] border-[#3c4352] text-[#cbd5e1] hover:text-white hover:bg-[#2a303a]'
+                }`}
+                title="Toggle Metronome"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Metronome</span>
+                {(metronomeEnabled || countInBeat !== null) && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      currentBeatInBar === 1 ? 'bg-[#fbbf24]' : 'bg-[#60a5fa]'
+                    }`}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMetroOpen((o) => !o)}
+                aria-expanded={metroOpen}
+                aria-label="Metronome settings"
+                className={`h-8 px-1.5 rounded-r-md border-y border-r text-xs flex items-center transition-colors cursor-pointer ${
+                  metronomeEnabled
+                    ? 'bg-[#3b82f6]/20 border-[#60a5fa]/55 text-[#bfdbfe] hover:bg-[#3b82f6]/30'
+                    : 'bg-[#22262e] border-[#3c4352] text-[#94a3b8] hover:text-white hover:bg-[#2a303a]'
+                }`}
+                title="Metronome volume, voice & count-in"
+              >
+                <ChevronUp
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    metroOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+
+            {metroOpen && (
+              <div className="absolute bottom-full mb-2 right-0 w-64 rounded-lg border border-[#3c4352] bg-[#191c21] p-3.5 shadow-xl space-y-3 z-30">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#f3f4f6]">Metronome</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetronomeEnabled(false);
+                      setMetronomeVolume(0.75);
+                      setMetronomeMode('click');
+                      setCountInEnabled(false);
+                    }}
+                    className="text-[11px] text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                {/* Sound Mode: Click / Voice 1-2-3-4 / Both */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-[#94a3b8] block">Sound</span>
+                  <div className="grid grid-cols-3 bg-[#121417] border border-[#2b303a] rounded-md p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'click', label: 'Click' },
+                        { id: 'voice', label: 'Voice 1-4' },
+                        { id: 'both', label: 'Both' },
+                      ] as { id: MetronomeSoundMode; label: string }[]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          void metronome.preload();
+                          setMetronomeMode(m.id);
+                        }}
+                        className={`py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                          metronomeMode === m.id
+                            ? 'bg-[#2a303a] text-[#f3f4f6]'
+                            : 'text-[#94a3b8] hover:text-[#f3f4f6]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Volume Slider */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#94a3b8]">Volume</span>
+                    <span className="font-mono tabular-nums text-[#f3f4f6]">
+                      {Math.round(metronomeVolume * 100)}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMetronomeVolume(metronomeVolume > 0 ? 0 : 0.75)}
+                      className="text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
+                      title={metronomeVolume > 0 ? 'Mute' : 'Unmute'}
+                    >
+                      {metronomeVolume === 0 ? (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="Metronome volume"
+                      min={0}
+                      max={100}
+                      value={Math.round(metronomeVolume * 100)}
+                      onChange={(e) => setMetronomeVolume(Number(e.target.value) / 100)}
+                      className="flex-1 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Count-in (1-bar rollback/roll-in before play) */}
+                <label className="flex items-center justify-between pt-1 border-t border-[#2b303a] cursor-pointer">
+                  <div>
+                    <span className="text-xs text-[#f3f4f6] block">Count-in (1 bar)</span>
+                    <span className="text-[11px] text-[#94a3b8]">1 · 2 · 3 · 4 before play</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={countInEnabled}
+                    onChange={(e) => {
+                      if (e.target.checked) void metronome.preload();
+                      setCountInEnabled(e.target.checked);
+                    }}
+                    className="w-4 h-4 cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right: Audio source + Scale + Fretboard */}
         <div className="flex items-center gap-2">
           <div
-            className="hidden md:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
+            className="hidden lg:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
             title="Original & Guitar-only audio sync arrives in Phase 4"
           >
             <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Original</span>

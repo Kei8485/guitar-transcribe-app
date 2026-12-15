@@ -24,6 +24,7 @@ frontend/public/alphatab/
 uploads/
 outputs/
 *.wav
+!frontend/public/sounds/*.wav
 *.mp3
 *.flac
 *.ogg

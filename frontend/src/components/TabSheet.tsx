@@ -1,5 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { metronome } from '../lib/metronome';
 import { toAlphaTex } from '../lib/toAlphaTex';
 import { usePlayerStore, type FretNoteMarker } from '../store/playerStore';
 
@@ -119,6 +120,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
   const primaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const secondaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
+  const lastMetronomeBeatRef = useRef<number>(-1);
+  const countInTimerRef = useRef<number | null>(null);
   const [secondaryReady, setSecondaryReady] = useState(false);
 
   const {
@@ -174,11 +177,32 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     });
 
     api.playerStateChanged.on((e) => {
-      setIsPlaying(e.state === alphaTab.synth.PlayerState.Playing);
+      const playing = e.state === alphaTab.synth.PlayerState.Playing;
+      setIsPlaying(playing);
+      if (!playing) {
+        lastMetronomeBeatRef.current = -1;
+        metronome.stopVoice();
+      } else {
+        void metronome.preload();
+      }
     });
 
     api.playerPositionChanged.on((e) => {
       setTime(e.currentTime, e.endTime);
+
+      const st = usePlayerStore.getState();
+      const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
+      const quarterMs = 60000 / Math.max(20, st.score.tempo.bpm);
+      const beatIndex = Math.floor(e.currentTime / quarterMs);
+
+      if (st.isPlaying && beatIndex !== lastMetronomeBeatRef.current) {
+        lastMetronomeBeatRef.current = beatIndex;
+        const beatInBar = (beatIndex % beatsPerBar) + 1;
+        st.setCurrentBeatInBar(beatInBar);
+        if (st.metronomeEnabled) {
+          metronome.triggerBeat(beatInBar, st.metronomeMode, st.metronomeVolume);
+        }
+      }
     });
 
     api.playedBeatChanged.on((beat) => {
@@ -207,6 +231,11 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     api.tex(toAlphaTex(usePlayerStore.getState().score, usePlayerStore.getState().trackView));
 
     return () => {
+      if (countInTimerRef.current !== null) {
+        window.clearTimeout(countInTimerRef.current);
+        countInTimerRef.current = null;
+      }
+      metronome.stopVoice();
       api.destroy();
       primaryApiRef.current = null;
       setIsPlayerReady(false);
@@ -284,9 +313,60 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     apiHandleRef,
     () => ({
       playPause: () => {
-        primaryApiRef.current?.playPause();
+        const api = primaryApiRef.current;
+        if (!api) return;
+        const st = usePlayerStore.getState();
+
+        // Cancel ongoing count-in if user presses Play/Space again
+        if (countInTimerRef.current !== null) {
+          window.clearTimeout(countInTimerRef.current);
+          countInTimerRef.current = null;
+          st.setCountInBeat(null);
+          metronome.stopVoice();
+          return;
+        }
+
+        if (!st.isPlaying && st.countInEnabled) {
+          void metronome.preload();
+          const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
+          const intervalMs = 60000 / Math.max(20, st.score.tempo.bpm * st.speed);
+          let step = 1;
+
+          const tick = () => {
+            const cur = usePlayerStore.getState();
+            if (!cur.countInEnabled) {
+              cur.setCountInBeat(null);
+              countInTimerRef.current = null;
+              return;
+            }
+            if (step <= beatsPerBar) {
+              cur.setCountInBeat(step);
+              cur.setCurrentBeatInBar(step);
+              metronome.triggerBeat(step, cur.metronomeMode, cur.metronomeVolume);
+              step += 1;
+              countInTimerRef.current = window.setTimeout(tick, intervalMs);
+            } else {
+              cur.setCountInBeat(null);
+              countInTimerRef.current = null;
+              lastMetronomeBeatRef.current = -1;
+              api.playPause();
+            }
+          };
+
+          tick();
+          return;
+        }
+
+        api.playPause();
       },
       stop: () => {
+        if (countInTimerRef.current !== null) {
+          window.clearTimeout(countInTimerRef.current);
+          countInTimerRef.current = null;
+          usePlayerStore.getState().setCountInBeat(null);
+        }
+        metronome.stopVoice();
+        lastMetronomeBeatRef.current = -1;
         primaryApiRef.current?.stop();
         setBeatMarkers([], []);
         setCurrentBarIndex(0);

@@ -45,6 +45,8 @@ export function TransportBar({
     durationMs,
     speed,
     setSpeed,
+    synthVolume,
+    setSynthVolume,
     isLooping,
     setIsLooping,
     hasCustomLoopRange,
@@ -67,22 +69,27 @@ export function TransportBar({
   } = usePlayerStore();
 
   const [metroOpen, setMetroOpen] = useState(false);
+  const [synthOpen, setSynthOpen] = useState(false);
   const metroMenuRef = useRef<HTMLDivElement | null>(null);
+  const synthMenuRef = useRef<HTMLDivElement | null>(null);
 
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(fretboardHeight);
 
-  // Close metronome popover when clicking outside
+  // Close popovers when clicking outside
   useEffect(() => {
-    if (!metroOpen) return;
+    if (!metroOpen && !synthOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (metroMenuRef.current && !metroMenuRef.current.contains(e.target as Node)) {
         setMetroOpen(false);
       }
+      if (synthMenuRef.current && !synthMenuRef.current.contains(e.target as Node)) {
+        setSynthOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [metroOpen]);
+  }, [metroOpen, synthOpen]);
 
   const handleResizePointerDown = (e: React.PointerEvent) => {
     if (!showFretboard) return;
@@ -388,18 +395,66 @@ export function TransportBar({
           </div>
         </div>
 
-        {/* Right: Audio source + Scale + Fretboard */}
+        {/* Right: Audio source + Synth Volume + Scale + Fretboard */}
         <div className="flex items-center gap-2">
-          <div
-            className="hidden lg:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
-            title="Original & Guitar-only audio sync arrives in Phase 4"
-          >
-            <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Original</span>
-            <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Guitar</span>
-            <span className="px-2.5 py-0.5 rounded-[4px] bg-[#22262e] text-[#f3f4f6] font-medium flex items-center gap-1.5 border border-[#3c4352]">
-              <Volume2 className="w-3.5 h-3.5 text-[#60a5fa]" />
-              Synth
-            </span>
+          <div className="relative" ref={synthMenuRef}>
+            <div
+              className="hidden lg:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
+              title="Original & Guitar-only audio sync arrives in Phase 4"
+            >
+              <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Original</span>
+              <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Guitar</span>
+              <button
+                type="button"
+                onClick={() => setSynthOpen((o) => !o)}
+                className="px-2.5 py-0.5 rounded-[4px] bg-[#22262e] hover:bg-[#2a303a] text-[#f3f4f6] font-medium flex items-center gap-1.5 border border-[#3c4352] cursor-pointer transition-colors"
+                title="Adjust Synth volume"
+              >
+                {synthVolume === 0 ? (
+                  <VolumeX className="w-3.5 h-3.5 text-[#94a3b8]" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 text-[#60a5fa]" />
+                )}
+                <span>Synth</span>
+                <span className="font-mono text-[10px] text-[#94a3b8] tabular-nums">
+                  {Math.round(synthVolume * 100)}%
+                </span>
+              </button>
+            </div>
+
+            {synthOpen && (
+              <div className="absolute bottom-full mb-2 right-0 w-56 rounded-lg border border-[#3c4352] bg-[#191c21] p-3.5 shadow-xl space-y-2.5 z-30">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#f3f4f6]">Synth Volume</span>
+                  <span className="font-mono tabular-nums text-[#f3f4f6]">
+                    {Math.round(synthVolume * 100)}%
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSynthVolume(synthVolume > 0 ? 0 : 0.75)}
+                    className="text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
+                    title={synthVolume > 0 ? 'Mute synth' : 'Unmute synth'}
+                  >
+                    {synthVolume === 0 ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    aria-label="Synth volume"
+                    min={0}
+                    max={100}
+                    value={Math.round(synthVolume * 100)}
+                    onChange={(e) => setSynthVolume(Number(e.target.value) / 100)}
+                    className="flex-1 cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <button

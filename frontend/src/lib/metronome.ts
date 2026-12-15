@@ -17,13 +17,13 @@ class MetronomeEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
-      // Soft limiter so boosted click/voice volume is loud & punchy without clipping
+      // Peak safety limiter at -1.5dB so boosted clicks & voices hit loud and clean
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -6;
-      comp.knee.value = 6;
-      comp.ratio.value = 12;
-      comp.attack.value = 0.002;
-      comp.release.value = 0.08;
+      comp.threshold.value = -1.5;
+      comp.knee.value = 3;
+      comp.ratio.value = 16;
+      comp.attack.value = 0.001;
+      comp.release.value = 0.05;
       comp.connect(this.ctx.destination);
       this.limiter = comp;
     }
@@ -91,13 +91,12 @@ class MetronomeEngine {
   }
 
   playClick(isAccent: boolean, volume: number): void {
-    // Boost click gain (3.5x) through limiter so it cuts clearly over synth guitars
-    this.playBuffer(isAccent ? this.accentBuffer : this.beatBuffer, volume * 3.5);
+    this.playBuffer(isAccent ? this.accentBuffer : this.beatBuffer, volume * 2.4);
   }
 
   playVoice(beatNumber: number, volume: number): void {
     const buf = this.voiceBuffers.get(beatNumber) ?? this.voiceBuffers.get(((beatNumber - 1) % 4) + 1);
-    this.playBuffer(buf, volume * 2.0);
+    this.playBuffer(buf, volume * 1.8);
   }
 
   triggerBeat(beatNumber: number, mode: MetronomeSoundMode, volume: number): void {

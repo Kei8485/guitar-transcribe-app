@@ -121,6 +121,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   const primaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const secondaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const lastMetronomeBeatRef = useRef<number>(-1);
+  const lastSyncSongMsRef = useRef<number>(0);
+  const lastSyncWallMsRef = useRef<number>(0);
   const countInTimerRef = useRef<number | null>(null);
   const [secondaryReady, setSecondaryReady] = useState(false);
 
@@ -128,6 +130,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     score,
     trackView,
     speed,
+    synthVolume,
+    isPlaying,
     isLooping,
     isScoreRendering,
     currentBarIndex,
@@ -164,6 +168,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     });
 
     api.playerReady.on(() => {
+      api.masterVolume = usePlayerStore.getState().synthVolume;
       setSoundFontProgress(100);
       setIsPlayerReady(true);
     });
@@ -183,26 +188,15 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         lastMetronomeBeatRef.current = -1;
         metronome.stopVoice();
       } else {
+        lastSyncWallMsRef.current = performance.now();
         void metronome.preload();
       }
     });
 
     api.playerPositionChanged.on((e) => {
       setTime(e.currentTime, e.endTime);
-
-      const st = usePlayerStore.getState();
-      const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
-      const quarterMs = 60000 / Math.max(20, st.score.tempo.bpm);
-      const beatIndex = Math.floor(e.currentTime / quarterMs);
-
-      if (st.isPlaying && beatIndex !== lastMetronomeBeatRef.current) {
-        lastMetronomeBeatRef.current = beatIndex;
-        const beatInBar = (beatIndex % beatsPerBar) + 1;
-        st.setCurrentBeatInBar(beatInBar);
-        if (st.metronomeEnabled) {
-          metronome.triggerBeat(beatInBar, st.metronomeMode, st.metronomeVolume);
-        }
-      }
+      lastSyncSongMsRef.current = e.currentTime;
+      lastSyncWallMsRef.current = performance.now();
     });
 
     api.playedBeatChanged.on((beat) => {
@@ -296,7 +290,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     };
   }, [trackView, score, setSelectedNotes]);
 
-  // Sync speed & loop state
+  // Sync speed, synthVolume & loop state
   useEffect(() => {
     const api = primaryApiRef.current;
     if (!api) return;
@@ -306,8 +300,45 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   useEffect(() => {
     const api = primaryApiRef.current;
     if (!api) return;
+    api.masterVolume = synthVolume;
+  }, [synthVolume]);
+
+  useEffect(() => {
+    const api = primaryApiRef.current;
+    if (!api) return;
     api.isLooping = isLooping;
   }, [isLooping]);
+
+  // High-precision 60fps metronome clock with +65ms look-ahead so clicks & voice 1-4 land on the beat
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+
+    const tick = () => {
+      const st = usePlayerStore.getState();
+      if (!st.isPlaying) return;
+
+      const elapsedWall = performance.now() - lastSyncWallMsRef.current;
+      const estimatedSongMs = lastSyncSongMsRef.current + elapsedWall * st.speed + 65;
+      const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
+      const quarterMs = 60000 / Math.max(20, st.score.tempo.bpm);
+      const beatIndex = Math.floor(Math.max(0, estimatedSongMs) / quarterMs);
+
+      if (beatIndex !== lastMetronomeBeatRef.current) {
+        lastMetronomeBeatRef.current = beatIndex;
+        const beatInBar = (beatIndex % beatsPerBar) + 1;
+        st.setCurrentBeatInBar(beatInBar);
+        if (st.metronomeEnabled) {
+          metronome.triggerBeat(beatInBar, st.metronomeMode, st.metronomeVolume);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying]);
 
   useImperativeHandle(
     apiHandleRef,

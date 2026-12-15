@@ -19,6 +19,7 @@ type PlayerState = {
   currentTimeMs: number;
   durationMs: number;
   speed: number;
+  synthVolume: number; // 0..1
   isLooping: boolean;
   hasCustomLoopRange: boolean;
   currentBarIndex: number;
@@ -48,6 +49,7 @@ type PlayerState = {
   setSoundFontProgress: (progress: number) => void;
   setTime: (currentMs: number, durationMs: number) => void;
   setSpeed: (speed: number) => void;
+  setSynthVolume: (volume: number) => void;
   setIsLooping: (looping: boolean) => void;
   setHasCustomLoopRange: (has: boolean) => void;
   setCurrentBarIndex: (barIndex: number) => void;
@@ -79,6 +81,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   currentTimeMs: 0,
   durationMs: 0,
   speed: 1,
+  synthVolume: 0.75,
   isLooping: false,
   hasCustomLoopRange: false,
   currentBarIndex: 0,
@@ -109,6 +112,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     set({ soundFontProgress: Math.max(0, Math.min(100, Math.round(soundFontProgress))) }),
   setTime: (currentTimeMs, durationMs) => set({ currentTimeMs, durationMs }),
   setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1, Number(speed.toFixed(2)))) }),
+  setSynthVolume: (synthVolume) => set({ synthVolume: Math.max(0, Math.min(1, synthVolume)) }),
   setIsLooping: (isLooping) => set({ isLooping }),
   setHasCustomLoopRange: (hasCustomLoopRange) => set({ hasCustomLoopRange }),
   setCurrentBarIndex: (currentBarIndex) =>

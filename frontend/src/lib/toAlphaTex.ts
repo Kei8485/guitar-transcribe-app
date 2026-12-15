@@ -8,6 +8,7 @@ function formatNoteEffects(n: Note): string {
   if (n.bend) fx.push(`b (0 ${n.bend})`);
   if (n.harmonic === 'pinch') fx.push('ph');
   if (n.harmonic === 'natural') fx.push('nh');
+  if (n.palmMute) fx.push('pm');
   return fx.length > 0 ? `{${fx.join(' ')}}` : '';
 }
 
@@ -16,7 +17,6 @@ function formatBeatEffects(beat: Beat): string {
   if (beat.dotted) mods.push('d');
   if (beat.tuplet === 3) mods.push('tu 3');
   if (beat.notes.some((n) => n.vibrato)) mods.push('v');
-  if (beat.notes.some((n) => n.palmMute)) mods.push('pm');
   return mods.length > 0 ? `{${mods.join(' ')}}` : '';
 }
 

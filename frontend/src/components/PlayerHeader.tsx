@@ -52,8 +52,8 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
           </span>
         </div>
 
-        {/* Track Switcher */}
-        <div className="flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 select-none">
+        {/* Track Switcher (Hardware segmented control with track status dots) */}
+        <div className="flex items-center bg-[#121417] border border-[#2b303a] rounded-lg p-1 gap-0.5 select-none">
           {trackButtons.map((btn) => {
             const active = trackView === btn.id;
             return (
@@ -61,13 +61,41 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
                 key={btn.id}
                 type="button"
                 onClick={() => setTrackView(btn.id)}
-                className={`px-3 py-1 text-xs font-medium rounded-[5px] transition-all duration-150 cursor-pointer ${
+                className={`px-3 py-1 text-xs font-medium rounded-md flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
                   active
-                    ? 'bg-[#3b82f6] text-white shadow-xs'
-                    : 'text-[#cbd5e1] hover:text-white hover:bg-[#22262e]'
+                    ? 'bg-[#252b36] text-[#f3f4f6] border border-[#475569]/70 shadow-sm'
+                    : 'text-[#94a3b8] hover:text-[#f3f4f6] hover:bg-[#1c2028] border border-transparent'
                 }`}
               >
-                {btn.label}
+                {btn.id === 'lead' && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                      active ? 'bg-[#60a5fa]' : 'bg-[#475569]'
+                    }`}
+                  />
+                )}
+                {btn.id === 'rhythm' && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                      active ? 'bg-[#10b981]' : 'bg-[#475569]'
+                    }`}
+                  />
+                )}
+                {btn.id === 'both' && (
+                  <span className="flex items-center -space-x-0.5">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        active ? 'bg-[#60a5fa]' : 'bg-[#475569]'
+                      }`}
+                    />
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        active ? 'bg-[#10b981]' : 'bg-[#64748b]'
+                      }`}
+                    />
+                  </span>
+                )}
+                <span>{btn.label}</span>
               </button>
             );
           })}

@@ -107,7 +107,9 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
           <label htmlFor="scale-select" className="text-[#94a3b8] font-medium">
             Key
           </label>
-          <span className="text-[#fbbf24] font-semibold font-mono">{tonic}</span>
+          <span className="text-[#fbbf24] font-semibold font-mono">
+            {tonic} {isMajorKey ? 'maj' : 'min'}
+          </span>
           <select
             id="scale-select"
             name="scale"

@@ -6,6 +6,7 @@ class MetronomeEngine {
   private accentBuffer: AudioBuffer | null = null;
   private beatBuffer: AudioBuffer | null = null;
   private voiceBuffers: Map<number, AudioBuffer> = new Map();
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
   private loadingPromise: Promise<void> | null = null;
 
   private ensureContext(): AudioContext | null {
@@ -70,13 +71,21 @@ class MetronomeEngine {
     return this.loadingPromise;
   }
 
-  private playBuffer(buffer: AudioBuffer | null | undefined, gainLevel: number): void {
+  private playBuffer(
+    buffer: AudioBuffer | null | undefined,
+    gainLevel: number,
+    isVoice = false
+  ): void {
     if (gainLevel <= 0) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (!buffer) {
       void this.preload();
       return;
+    }
+
+    if (isVoice) {
+      this.stopVoice();
     }
 
     const source = ctx.createBufferSource();
@@ -87,16 +96,27 @@ class MetronomeEngine {
 
     source.connect(gain);
     gain.connect(this.limiter ?? ctx.destination);
+
+    if (isVoice) {
+      this.activeVoiceSource = source;
+      source.onended = () => {
+        if (this.activeVoiceSource === source) {
+          this.activeVoiceSource = null;
+        }
+      };
+    }
+
     source.start(0);
   }
 
   playClick(isAccent: boolean, volume: number): void {
-    this.playBuffer(isAccent ? this.accentBuffer : this.beatBuffer, volume * 2.4);
+    this.playBuffer(isAccent ? this.accentBuffer : this.beatBuffer, volume * 2.4, false);
   }
 
   playVoice(beatNumber: number, volume: number): void {
-    const buf = this.voiceBuffers.get(beatNumber) ?? this.voiceBuffers.get(((beatNumber - 1) % 4) + 1);
-    this.playBuffer(buf, volume * 1.8);
+    const buf =
+      this.voiceBuffers.get(beatNumber) ?? this.voiceBuffers.get(((beatNumber - 1) % 4) + 1);
+    this.playBuffer(buf, volume * 1.8, true);
   }
 
   triggerBeat(beatNumber: number, mode: MetronomeSoundMode, volume: number): void {
@@ -110,7 +130,14 @@ class MetronomeEngine {
   }
 
   stopVoice(): void {
-    // Web Audio voice clips are short (~250ms) and self-contained; nothing to cancel
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.activeVoiceSource = null;
+    }
   }
 }
 

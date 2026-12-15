@@ -426,9 +426,18 @@ export function TransportBar({
               <div className="absolute bottom-full mb-2 right-0 w-56 rounded-lg border border-[#3c4352] bg-[#191c21] p-3.5 shadow-xl space-y-2.5 z-30">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#f3f4f6]">Synth Volume</span>
-                  <span className="font-mono tabular-nums text-[#f3f4f6]">
-                    {Math.round(synthVolume * 100)}%
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono tabular-nums text-[#f3f4f6]">
+                      {Math.round(synthVolume * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSynthVolume(0.75)}
+                      className="text-[11px] text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button

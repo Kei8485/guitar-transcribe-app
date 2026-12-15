@@ -120,8 +120,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
   const primaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const secondaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
-  const lastMetronomeBeatRef = useRef<number>(-1);
-  const lastSyncSongMsRef = useRef<number>(0);
+  const lastFiredBeatRef = useRef<number>(-1);
+  const lastRawTickRef = useRef<number>(0);
   const lastSyncWallMsRef = useRef<number>(0);
   const countInTimerRef = useRef<number | null>(null);
   const [secondaryReady, setSecondaryReady] = useState(false);
@@ -185,7 +185,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       const playing = e.state === alphaTab.synth.PlayerState.Playing;
       setIsPlaying(playing);
       if (!playing) {
-        lastMetronomeBeatRef.current = -1;
+        lastFiredBeatRef.current = -1;
         metronome.stopVoice();
       } else {
         lastSyncWallMsRef.current = performance.now();
@@ -195,7 +195,12 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
     api.playerPositionChanged.on((e) => {
       setTime(e.currentTime, e.endTime);
-      lastSyncSongMsRef.current = e.currentTime;
+
+      // Detect actual backward seek or loop wrap (> half a beat backwards)
+      if (e.currentTick < lastRawTickRef.current - 480) {
+        lastFiredBeatRef.current = Math.floor(e.currentTick / 960) - 1;
+      }
+      lastRawTickRef.current = e.currentTick;
       lastSyncWallMsRef.current = performance.now();
     });
 
@@ -309,23 +314,27 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     api.isLooping = isLooping;
   }, [isLooping]);
 
-  // High-precision 60fps metronome clock with +65ms look-ahead so clicks & voice 1-4 land on the beat
+  // High-precision MIDI-tick metronome clock (960 ticks = 1 quarter beat at ANY speed/BPM)
+  // Uses a strict monotonic guard (beatIndex > lastFiredBeat) so beats NEVER double-fire.
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
+    const TICKS_PER_BEAT = 960;
 
     const tick = () => {
       const st = usePlayerStore.getState();
       if (!st.isPlaying) return;
 
-      const elapsedWall = performance.now() - lastSyncWallMsRef.current;
-      const estimatedSongMs = lastSyncSongMsRef.current + elapsedWall * st.speed + 65;
-      const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
-      const quarterMs = 60000 / Math.max(20, st.score.tempo.bpm);
-      const beatIndex = Math.floor(Math.max(0, estimatedSongMs) / quarterMs);
+      const bpm = Math.max(20, st.score.tempo.bpm);
+      const ticksPerMs = (TICKS_PER_BEAT * bpm * st.speed) / 60000;
+      const elapsedWall = Math.min(80, Math.max(0, performance.now() - lastSyncWallMsRef.current));
+      const estimatedTick = lastRawTickRef.current + elapsedWall * ticksPerMs;
 
-      if (beatIndex !== lastMetronomeBeatRef.current) {
-        lastMetronomeBeatRef.current = beatIndex;
+      const beatsPerBar = Math.max(1, st.score.timeSignature[0] || 4);
+      const beatIndex = Math.floor(Math.max(0, estimatedTick) / TICKS_PER_BEAT);
+
+      if (beatIndex > lastFiredBeatRef.current) {
+        lastFiredBeatRef.current = beatIndex;
         const beatInBar = (beatIndex % beatsPerBar) + 1;
         st.setCurrentBeatInBar(beatInBar);
         if (st.metronomeEnabled) {
@@ -379,7 +388,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
             } else {
               cur.setCountInBeat(null);
               countInTimerRef.current = null;
-              lastMetronomeBeatRef.current = -1;
+              lastFiredBeatRef.current = -1;
+              lastRawTickRef.current = api.tickPosition ?? 0;
+              lastSyncWallMsRef.current = performance.now();
               api.playPause();
             }
           };
@@ -397,7 +408,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
           usePlayerStore.getState().setCountInBeat(null);
         }
         metronome.stopVoice();
-        lastMetronomeBeatRef.current = -1;
+        lastFiredBeatRef.current = -1;
+        lastRawTickRef.current = 0;
         primaryApiRef.current?.stop();
         setBeatMarkers([], []);
         setCurrentBarIndex(0);
@@ -408,6 +420,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         const masterBar = api.score.masterBars[barIndex];
         if (!masterBar) return;
         api.tickPosition = masterBar.start;
+        lastRawTickRef.current = masterBar.start;
+        lastFiredBeatRef.current = Math.floor(masterBar.start / 960) - 1;
+        lastSyncWallMsRef.current = performance.now();
         setCurrentBarIndex(barIndex);
       },
       loopPhrase: (startBar: number, endBar: number) => {
@@ -421,6 +436,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         const endTick = endMaster.start + endMaster.calculateDuration();
         api.playbackRange = { startTick, endTick };
         api.tickPosition = startTick;
+        lastRawTickRef.current = startTick;
+        lastFiredBeatRef.current = Math.floor(startTick / 960) - 1;
+        lastSyncWallMsRef.current = performance.now();
         api.isLooping = true;
         usePlayerStore.getState().setIsLooping(true);
         setCurrentBarIndex(startBar);

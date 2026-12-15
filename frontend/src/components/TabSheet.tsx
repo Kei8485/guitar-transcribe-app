@@ -48,8 +48,10 @@ function createStudioSettings(opts: {
   settings.display.scale = 1.05;
   settings.display.stretchForce = 1.35;
 
-  // Hide redundant inline tempo mark (already shown in header) so it never collides with H/P/sl.
+  // Hide redundant inline tempo/tuning/dynamics (already shown in header) so bar 1 stays clean
   settings.notation.elements.set(alphaTab.NotationElement.EffectTempo, false);
+  settings.notation.elements.set(alphaTab.NotationElement.GuitarTuning, false);
+  settings.notation.elements.set(alphaTab.NotationElement.EffectDynamics, false);
 
   // Typography: Inter + JetBrains Mono for crisp fret numbers
   settings.display.resources.tablatureFont = new alphaTab.model.Font('JetBrains Mono', 13, alphaTab.model.FontStyle.Plain, alphaTab.model.FontWeight.Bold);

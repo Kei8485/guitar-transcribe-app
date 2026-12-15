@@ -187,12 +187,12 @@ body {
 }
 
 .at-cursor-beat {
-  background: var(--accent-blue-bright) !important;
-  width: 3px !important;
+  background-color: #60a5fa !important;
+  min-width: 4px !important;
   border: none !important;
   border-radius: 2px;
-  opacity: 1 !important;
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.75);
+  opacity: 0.95 !important;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.85) !important;
 }
 
 .at-highlight * {

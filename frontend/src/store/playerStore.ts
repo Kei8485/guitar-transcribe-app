@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { DEMO_SCORE } from '../data/demoScore';
-import type { ScaleType, Score, TrackViewMode } from '../types/score';
+import type { FretLabelMode, ScaleType, Score, TrackViewMode } from '../types/score';
 
 export type FretNoteMarker = {
   string: number; // 1 = high e, 6 = low E
@@ -29,7 +29,7 @@ type PlayerState = {
   showFretboard: boolean;
   showScale: boolean;
   scaleOverride: ScaleType | null;
-  fretLabelMode: 'fret' | 'note';
+  fretLabelMode: FretLabelMode;
   fretboardView: 'box' | 'full';
   fretboardHeight: number;
 
@@ -49,7 +49,7 @@ type PlayerState = {
   toggleFretboard: () => void;
   toggleScale: () => void;
   setScaleOverride: (scale: ScaleType | null) => void;
-  toggleFretLabelMode: () => void;
+  setFretLabelMode: (mode: FretLabelMode) => void;
   setFretboardView: (view: 'box' | 'full') => void;
   setFretboardHeight: (height: number) => void;
 };
@@ -105,8 +105,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   toggleFretboard: () => set((s) => ({ showFretboard: !s.showFretboard })),
   toggleScale: () => set((s) => ({ showScale: !s.showScale })),
   setScaleOverride: (scaleOverride) => set({ scaleOverride }),
-  toggleFretLabelMode: () =>
-    set((s) => ({ fretLabelMode: s.fretLabelMode === 'fret' ? 'note' : 'fret' })),
+  setFretLabelMode: (fretLabelMode) => set({ fretLabelMode }),
   setFretboardView: (fretboardView) => set({ fretboardView }),
   setFretboardHeight: (fretboardHeight) =>
     set({ fretboardHeight: Math.max(150, Math.min(320, fretboardHeight)) }),

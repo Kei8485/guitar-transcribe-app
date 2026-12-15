@@ -47,19 +47,19 @@ function createStudioSettings(opts: {
   settings.display.barsPerRow = opts.barsPerRow;
   settings.display.scale = 1.0;
 
-  // Typography: Instrument Sans + IBM Plex Mono for crisp fret numbers
-  settings.display.resources.tablatureFont = new alphaTab.model.Font('IBM Plex Mono', 13, alphaTab.model.FontStyle.Plain, alphaTab.model.FontWeight.Bold);
-  settings.display.resources.barNumberFont = new alphaTab.model.Font('IBM Plex Mono', 11, alphaTab.model.FontStyle.Plain);
-  settings.display.resources.effectFont = new alphaTab.model.Font('Archivo', 11, alphaTab.model.FontStyle.Plain);
-  settings.display.resources.wordsFont = new alphaTab.model.Font('Archivo', 12, alphaTab.model.FontStyle.Plain);
+  // Typography: Inter + JetBrains Mono for crisp fret numbers
+  settings.display.resources.tablatureFont = new alphaTab.model.Font('JetBrains Mono', 13, alphaTab.model.FontStyle.Plain, alphaTab.model.FontWeight.Bold);
+  settings.display.resources.barNumberFont = new alphaTab.model.Font('JetBrains Mono', 11, alphaTab.model.FontStyle.Plain);
+  settings.display.resources.effectFont = new alphaTab.model.Font('Inter', 11, alphaTab.model.FontStyle.Plain);
+  settings.display.resources.wordsFont = new alphaTab.model.Font('Inter', 12, alphaTab.model.FontStyle.Plain);
 
-  // Warm charcoal studio glyph palette
-  settings.display.resources.mainGlyphColor = alphaTab.model.Color.fromJson('#ececef')!;
-  settings.display.resources.secondaryGlyphColor = alphaTab.model.Color.fromJson('#9898a6')!;
-  settings.display.resources.staffLineColor = alphaTab.model.Color.fromJson('#2d2d36')!;
-  settings.display.resources.barSeparatorColor = alphaTab.model.Color.fromJson('#3d3d4a')!;
-  settings.display.resources.barNumberColor = alphaTab.model.Color.fromJson('#71717e')!;
-  settings.display.resources.scoreInfoColor = alphaTab.model.Color.fromJson('#b4b4c0')!;
+  // High-contrast studio graphite glyph palette
+  settings.display.resources.mainGlyphColor = alphaTab.model.Color.fromJson('#f3f4f6')!;
+  settings.display.resources.secondaryGlyphColor = alphaTab.model.Color.fromJson('#cbd5e1')!;
+  settings.display.resources.staffLineColor = alphaTab.model.Color.fromJson('#353c49')!;
+  settings.display.resources.barSeparatorColor = alphaTab.model.Color.fromJson('#4b5565')!;
+  settings.display.resources.barNumberColor = alphaTab.model.Color.fromJson('#94a3b8')!;
+  settings.display.resources.scoreInfoColor = alphaTab.model.Color.fromJson('#cbd5e1')!;
 
   settings.player.enablePlayer = opts.enablePlayer;
   settings.player.enableCursor = opts.enablePlayer;
@@ -324,7 +324,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   return (
     <div
       ref={scrollRef}
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#0e0e10] px-4 py-4"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#121417] px-4 py-4"
     >
       <p className="sr-only" role="status">
         {isScoreRendering ? 'Rendering tablature' : ''}
@@ -342,17 +342,17 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
           <div
             className={
               isSplit
-                ? 'rounded-lg border border-[#25252c] bg-[#121215] overflow-hidden'
+                ? 'rounded-lg border border-[#2b303a] bg-[#16191e] overflow-hidden'
                 : ''
             }
           >
             {isSplit && (
-              <div className="h-9 px-3.5 border-b border-[#222229] bg-[#16161a] flex items-center justify-between text-xs">
+              <div className="h-9 px-3.5 border-b border-[#2b303a] bg-[#191c21] flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#e5a044]" />
-                  <span className="font-semibold text-[#ececef]">Lead Guitar</span>
+                  <span className="w-2 h-2 rounded-full bg-[#3b82f6]" />
+                  <span className="font-semibold text-[#f3f4f6]">Lead Guitar</span>
                 </div>
-                <span className="font-mono text-[11px] text-[#71717e] tabular-nums">
+                <span className="font-mono text-[11px] text-[#94a3b8] tabular-nums">
                   Bar {currentBarIndex + 1}
                 </span>
               </div>
@@ -364,13 +364,13 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
           {/* Secondary Column (Rhythm Guitar side-by-side when trackView === 'both') */}
           {isSplit && (
-            <div className="rounded-lg border border-[#25252c] bg-[#121215] overflow-hidden">
-              <div className="h-9 px-3.5 border-b border-[#222229] bg-[#16161a] flex items-center justify-between text-xs">
+            <div className="rounded-lg border border-[#2b303a] bg-[#16191e] overflow-hidden">
+              <div className="h-9 px-3.5 border-b border-[#2b303a] bg-[#191c21] flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#6ba3be]" />
-                  <span className="font-semibold text-[#ececef]">Rhythm Guitar</span>
+                  <span className="w-2 h-2 rounded-full bg-[#10b981]" />
+                  <span className="font-semibold text-[#f3f4f6]">Rhythm Guitar</span>
                 </div>
-                <span className="font-mono text-[11px] text-[#71717e] tabular-nums">
+                <span className="font-mono text-[11px] text-[#94a3b8] tabular-nums">
                   Synced · Bar {currentBarIndex + 1}
                 </span>
               </div>

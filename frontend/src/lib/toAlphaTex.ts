@@ -1,4 +1,17 @@
-import type { Beat, Score, Track, TrackViewMode } from '../types/score';
+import type { Beat, Note, Score, Track, TrackViewMode } from '../types/score';
+
+function formatNoteEffects(n: Note): string {
+  const fx: string[] = [];
+  if (n.hammerOn) fx.push('h');
+  if (n.slide === 'legato') fx.push('sl');
+  if (n.slide === 'shift') fx.push('ss');
+  if (n.bend) fx.push(`b (0 ${n.bend})`);
+  if (n.harmonic === 'pinch') fx.push('ph');
+  if (n.harmonic === 'natural') fx.push('nh');
+  if (n.vibrato) fx.push('v');
+  if (n.palmMute) fx.push('pm');
+  return fx.length > 0 ? `{${fx.join(' ')}}` : '';
+}
 
 function formatBeat(beat: Beat): string {
   const mods: string[] = [];
@@ -12,11 +25,13 @@ function formatBeat(beat: Beat): string {
 
   if (beat.notes.length === 1) {
     const n = beat.notes[0];
-    // AlphaTex: fret.string.duration (string 1 = high e, 6 = low E)
-    return `${n.fret}.${n.string}.${beat.duration}${modSuffix}`;
+    // AlphaTex: fret.string.duration{effects} (string 1 = high e, 6 = low E)
+    return `${n.fret}.${n.string}.${beat.duration}${formatNoteEffects(n)}${modSuffix}`;
   }
 
-  const chordNotes = beat.notes.map((n) => `${n.fret}.${n.string}`).join(' ');
+  const chordNotes = beat.notes
+    .map((n) => `${n.fret}.${n.string}${formatNoteEffects(n)}`)
+    .join(' ');
   return `(${chordNotes}).${beat.duration}${modSuffix}`;
 }
 
@@ -36,7 +51,6 @@ function formatTrack(track: Track, score: Score): string {
 }
 
 export function toAlphaTex(score: Score, viewMode: TrackViewMode = 'lead'): string {
-  // Omit \title so alphaTab does not render a redundant serif header above the tab
   const header = [`\\tempo ${Math.round(score.tempo.bpm)}`, '.'].join('\n');
 
   const lead = score.tracks.find((t) => t.name === 'Lead');

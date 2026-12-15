@@ -2,6 +2,7 @@ export type ScaleType = 'major' | 'minor' | 'majorPent' | 'minorPent' | 'blues';
 
 export type TrackName = 'Lead' | 'Rhythm';
 export type TrackViewMode = 'lead' | 'rhythm' | 'both';
+export type FretLabelMode = 'fret' | 'note' | 'interval';
 
 export type Note = {
   id: string;
@@ -10,6 +11,13 @@ export type Note = {
   fret: number;
   pitch: number;
   confidence: number;
+  /** Optional guitar articulations rendered by alphaTab */
+  hammerOn?: boolean; // AlphaTex 'h' (renders H or P automatically based on next note)
+  slide?: 'legato' | 'shift';
+  bend?: 2 | 4; // 2 = 1/2 step, 4 = full step
+  harmonic?: 'pinch' | 'natural';
+  vibrato?: boolean;
+  palmMute?: boolean;
 };
 
 export type Beat = {

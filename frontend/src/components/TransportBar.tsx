@@ -73,7 +73,7 @@ export function TransportBar({
   };
 
   return (
-    <div className="shrink-0 bg-[#151518] border-y border-[#25252c] select-none">
+    <div className="shrink-0 bg-[#191c21] border-y border-[#2b303a] select-none">
       {/* Subtle resize handle for fretboard dock */}
       {showFretboard && (
         <div
@@ -81,10 +81,10 @@ export function TransportBar({
           onPointerMove={handleResizePointerMove}
           onPointerUp={handleResizePointerUp}
           onPointerCancel={handleResizePointerUp}
-          className="h-2.5 flex items-center justify-center cursor-ns-resize hover:bg-[#e5a044]/10 transition-colors border-b border-[#1e1e24]"
+          className="h-2.5 flex items-center justify-center cursor-ns-resize hover:bg-[#3b82f6]/15 transition-colors border-b border-[#242832]"
           title="Drag to resize fretboard height"
         >
-          <GripHorizontal className="w-3.5 h-3.5 text-[#52525e]" />
+          <GripHorizontal className="w-3.5 h-3.5 text-[#64748b]" />
         </div>
       )}
 
@@ -93,20 +93,20 @@ export function TransportBar({
         <div className="flex items-center gap-2.5">
           {!isPlayerReady ? (
             <div
-              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border border-[#25252c] bg-[#0e0e10]"
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#121417]"
               role="status"
             >
-              <Loader2 className="w-3.5 h-3.5 text-[#e5a044] studio-spinner shrink-0" />
+              <Loader2 className="w-3.5 h-3.5 text-[#60a5fa] studio-spinner shrink-0" />
               <div className="flex flex-col gap-1 min-w-[116px]">
                 <div className="flex items-center justify-between text-[11px] leading-none">
-                  <span className="text-[#9898a6]">Loading synth</span>
-                  <span className="font-mono tabular-nums text-[#ececef]">
+                  <span className="text-[#cbd5e1]">Loading synth</span>
+                  <span className="font-mono tabular-nums text-[#f3f4f6]">
                     {soundFontProgress}%
                   </span>
                 </div>
-                <div className="h-1 w-full rounded-full bg-[#25252c] overflow-hidden">
+                <div className="h-1 w-full rounded-full bg-[#2b303a] overflow-hidden">
                   <div
-                    className="h-full bg-[#e5a044] transition-all duration-200 ease-out"
+                    className="h-full bg-[#3b82f6] transition-all duration-200 ease-out"
                     style={{ width: `${Math.max(8, soundFontProgress)}%` }}
                   />
                 </div>
@@ -116,13 +116,19 @@ export function TransportBar({
             <button
               type="button"
               onClick={onPlayPause}
-              className="w-8 h-8 rounded-md flex items-center justify-center bg-[#e5a044] hover:bg-[#f2b45e] active:scale-95 text-[#0e0e10] transition-all duration-150 cursor-pointer"
+              className="h-8 px-3 rounded-md flex items-center justify-center gap-1.5 bg-[#3b82f6] hover:bg-[#2563eb] active:scale-95 text-white text-xs font-semibold transition-all duration-150 cursor-pointer"
               title="Play / Pause (Space)"
             >
               {isPlaying ? (
-                <Pause className="w-4 h-4 fill-current" />
+                <>
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                  <span>Pause</span>
+                </>
               ) : (
-                <Play className="w-4 h-4 fill-current ml-0.5" />
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Play</span>
+                </>
               )}
             </button>
           )}
@@ -131,16 +137,16 @@ export function TransportBar({
             type="button"
             disabled={!isPlayerReady}
             onClick={onStop}
-            className="w-7 h-7 rounded-md border border-[#25252c] bg-[#0e0e10] flex items-center justify-center text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] disabled:opacity-35 transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-md border border-[#3c4352] bg-[#22262e] flex items-center justify-center text-[#cbd5e1] hover:text-white hover:bg-[#2a303a] disabled:opacity-35 transition-colors cursor-pointer"
             title="Reset to start"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
 
-          <span className="text-xs font-mono tabular-nums text-[#d4d4dc] ml-1">
+          <span className="text-xs font-mono tabular-nums text-[#f3f4f6] ml-1">
             {formatTime(currentTimeMs)}{' '}
-            <span className="text-[#52525e]">/</span>{' '}
-            <span className="text-[#71717e]">{formatTime(durationMs)}</span>
+            <span className="text-[#64748b]">/</span>{' '}
+            <span className="text-[#94a3b8]">{formatTime(durationMs)}</span>
           </span>
         </div>
 
@@ -149,10 +155,10 @@ export function TransportBar({
           <button
             type="button"
             onClick={() => setIsLooping(!isLooping)}
-            className={`px-2.5 py-1 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               isLooping
-                ? 'bg-[#60a5fa]/15 border-[#60a5fa]/45 text-[#93c5fd]'
-                : 'bg-[#0e0e10] border-[#25252c] text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e]'
+                ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fde68a]'
+                : 'bg-[#22262e] border-[#3c4352] text-[#e2e8f0] hover:text-white hover:bg-[#2a303a]'
             }`}
             title="Toggle loop (L)"
           >
@@ -163,7 +169,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={onLoopPhrase}
-            className="px-2.5 py-1 rounded-md border border-[#25252c] bg-[#0e0e10] text-xs text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] transition-colors cursor-pointer"
+            className="px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-xs font-medium text-[#e2e8f0] hover:text-white hover:bg-[#2a303a] transition-colors cursor-pointer"
             title="Loop current phrase"
           >
             Loop phrase
@@ -173,7 +179,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={onClearLoop}
-              className="px-2 py-1 rounded-md text-[11px] text-[#93c5fd] hover:text-[#bfdbfe] hover:bg-[#60a5fa]/10 transition-colors cursor-pointer"
+              className="px-2 py-1 rounded-md text-xs font-medium text-[#fbbf24] hover:text-[#fde68a] hover:bg-[#f59e0b]/15 transition-colors cursor-pointer"
               title="Clear selected loop range"
             >
               Clear range
@@ -181,7 +187,7 @@ export function TransportBar({
           )}
 
           <div className="flex items-center gap-1.5 ml-1">
-            <label htmlFor="speed-select" className="text-xs text-[#636370] hidden sm:inline">
+            <label htmlFor="speed-select" className="text-xs font-medium text-[#94a3b8] hidden sm:inline">
               Speed
             </label>
             <select
@@ -189,7 +195,7 @@ export function TransportBar({
               name="speed"
               value={speed}
               onChange={(e) => setSpeed(Number(e.target.value))}
-              className="studio-select font-mono tabular-nums min-w-[70px]"
+              className="studio-select font-mono tabular-nums min-w-[74px]"
             >
               {SPEED_OPTIONS.map((sp) => (
                 <option key={sp} value={sp}>
@@ -203,13 +209,13 @@ export function TransportBar({
         {/* Right: Audio source + Scale + Fretboard */}
         <div className="flex items-center gap-2">
           <div
-            className="hidden md:flex items-center bg-[#0e0e10] border border-[#25252c] rounded-md p-0.5 text-xs"
+            className="hidden md:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
             title="Original & Guitar-only audio sync arrives in Phase 4"
           >
-            <span className="px-2 py-0.5 text-[#52525e] cursor-not-allowed">Original</span>
-            <span className="px-2 py-0.5 text-[#52525e] cursor-not-allowed">Guitar</span>
-            <span className="px-2 py-0.5 rounded-[4px] bg-[#1e1e24] text-[#ececef] flex items-center gap-1 border border-[#2f2f38]">
-              <Volume2 className="w-3 h-3 text-[#e5a044]" />
+            <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Original</span>
+            <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Guitar</span>
+            <span className="px-2.5 py-0.5 rounded-[4px] bg-[#22262e] text-[#f3f4f6] font-medium flex items-center gap-1.5 border border-[#3c4352]">
+              <Volume2 className="w-3.5 h-3.5 text-[#60a5fa]" />
               Synth
             </span>
           </div>
@@ -217,10 +223,10 @@ export function TransportBar({
           <button
             type="button"
             onClick={toggleScale}
-            className={`px-2.5 py-1 rounded-md border text-xs font-medium transition-all duration-150 cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium transition-all duration-150 cursor-pointer ${
               showScale
-                ? 'bg-[#1e1e24] border-[#3d3d4a] text-[#ececef]'
-                : 'bg-[#0e0e10] border-[#25252c] text-[#71717e] hover:text-[#d4d4dc]'
+                ? 'bg-[#3b82f6]/18 border-[#60a5fa]/55 text-[#bfdbfe]'
+                : 'bg-[#22262e] border-[#3c4352] text-[#cbd5e1] hover:text-white hover:bg-[#2a303a]'
             }`}
             title="Toggle scale shape overlay"
           >
@@ -230,10 +236,10 @@ export function TransportBar({
           <button
             type="button"
             onClick={toggleFretboard}
-            className={`px-2.5 py-1 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               showFretboard
-                ? 'bg-[#1e1e24] border-[#3d3d4a] text-[#ececef]'
-                : 'bg-[#0e0e10] border-[#25252c] text-[#71717e] hover:text-[#d4d4dc]'
+                ? 'bg-[#3b82f6]/18 border-[#60a5fa]/55 text-[#bfdbfe]'
+                : 'bg-[#22262e] border-[#3c4352] text-[#cbd5e1] hover:text-white hover:bg-[#2a303a]'
             }`}
             title="Show / Hide fretboard (F)"
           >

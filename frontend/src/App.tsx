@@ -23,7 +23,7 @@ export default function App() {
     fretLabelMode,
     fretboardView,
     fretboardHeight,
-    toggleFretLabelMode,
+    setFretLabelMode,
     setFretboardView,
   } = usePlayerStore();
 
@@ -90,7 +90,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0e0e10] text-[#ececef] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#121417] text-[#f3f4f6] overflow-hidden">
       <PlayerHeader onSelectPhrase={handleSelectPhrase} />
 
       <TabSheet apiHandleRef={tabRef} />
@@ -120,7 +120,7 @@ export default function App() {
               showScale={showScale}
               labelMode={fretLabelMode}
               viewMode={fretboardView}
-              onToggleLabelMode={toggleFretLabelMode}
+              onChangeLabelMode={setFretLabelMode}
               onChangeViewMode={setFretboardView}
             />
           </div>

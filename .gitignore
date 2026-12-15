@@ -17,6 +17,7 @@ __pycache__/
 node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/public/alphatab/
 *.local
 
 # Audio, video & generated artifacts

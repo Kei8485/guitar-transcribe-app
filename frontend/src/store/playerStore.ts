@@ -1,0 +1,104 @@
+import { create } from 'zustand';
+import { DEMO_SCORE } from '../data/demoScore';
+import type { ScaleType, Score, TrackViewMode } from '../types/score';
+
+export type FretNoteMarker = {
+  string: number; // 1 = high e, 6 = low E
+  fret: number;
+  track?: 'Lead' | 'Rhythm';
+};
+
+type PlayerState = {
+  score: Score;
+  trackView: TrackViewMode;
+  isPlaying: boolean;
+  isPlayerReady: boolean;
+  currentTimeMs: number;
+  durationMs: number;
+  speed: number;
+  isLooping: boolean;
+  hasCustomLoopRange: boolean;
+  currentBarIndex: number;
+  activePhraseIndex: number;
+  activeNotes: FretNoteMarker[];
+  nextNotes: FretNoteMarker[];
+  selectedNotes: FretNoteMarker[];
+
+  showFretboard: boolean;
+  showScale: boolean;
+  scaleOverride: ScaleType | null;
+  fretLabelMode: 'fret' | 'note';
+  fretboardView: 'box' | 'full';
+  fretboardHeight: number;
+
+  setTrackView: (view: TrackViewMode) => void;
+  setIsPlaying: (playing: boolean) => void;
+  setIsPlayerReady: (ready: boolean) => void;
+  setTime: (currentMs: number, durationMs: number) => void;
+  setSpeed: (speed: number) => void;
+  setIsLooping: (looping: boolean) => void;
+  setHasCustomLoopRange: (has: boolean) => void;
+  setCurrentBarIndex: (barIndex: number) => void;
+  setActivePhraseIndex: (phraseIndex: number) => void;
+  setBeatMarkers: (active: FretNoteMarker[], next: FretNoteMarker[]) => void;
+  setSelectedNotes: (notes: FretNoteMarker[]) => void;
+  toggleFretboard: () => void;
+  toggleScale: () => void;
+  setScaleOverride: (scale: ScaleType | null) => void;
+  toggleFretLabelMode: () => void;
+  setFretboardView: (view: 'box' | 'full') => void;
+  setFretboardHeight: (height: number) => void;
+};
+
+export const usePlayerStore = create<PlayerState>((set) => ({
+  score: DEMO_SCORE,
+  trackView: 'lead',
+  isPlaying: false,
+  isPlayerReady: false,
+  currentTimeMs: 0,
+  durationMs: 0,
+  speed: 1,
+  isLooping: false,
+  hasCustomLoopRange: false,
+  currentBarIndex: 0,
+  activePhraseIndex: 0,
+  activeNotes: [],
+  nextNotes: [],
+  selectedNotes: [],
+
+  showFretboard: true,
+  showScale: true,
+  scaleOverride: null,
+  fretLabelMode: 'fret',
+  fretboardView: 'full',
+  fretboardHeight: 205,
+
+  setTrackView: (trackView) => set({ trackView }),
+  setIsPlaying: (isPlaying) => set({ isPlaying }),
+  setIsPlayerReady: (isPlayerReady) => set({ isPlayerReady }),
+  setTime: (currentTimeMs, durationMs) => set({ currentTimeMs, durationMs }),
+  setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1, Number(speed.toFixed(2)))) }),
+  setIsLooping: (isLooping) => set({ isLooping }),
+  setHasCustomLoopRange: (hasCustomLoopRange) => set({ hasCustomLoopRange }),
+  setCurrentBarIndex: (currentBarIndex) =>
+    set((state) => {
+      const phraseIdx = state.score.phrases.findIndex(
+        (p) => currentBarIndex >= p.startBar && currentBarIndex <= p.endBar
+      );
+      return {
+        currentBarIndex,
+        activePhraseIndex: phraseIdx === -1 ? state.activePhraseIndex : phraseIdx,
+      };
+    }),
+  setActivePhraseIndex: (activePhraseIndex) => set({ activePhraseIndex }),
+  setBeatMarkers: (activeNotes, nextNotes) => set({ activeNotes, nextNotes }),
+  setSelectedNotes: (selectedNotes) => set({ selectedNotes }),
+  toggleFretboard: () => set((s) => ({ showFretboard: !s.showFretboard })),
+  toggleScale: () => set((s) => ({ showScale: !s.showScale })),
+  setScaleOverride: (scaleOverride) => set({ scaleOverride }),
+  toggleFretLabelMode: () =>
+    set((s) => ({ fretLabelMode: s.fretLabelMode === 'fret' ? 'note' : 'fret' })),
+  setFretboardView: (fretboardView) => set({ fretboardView }),
+  setFretboardHeight: (fretboardHeight) =>
+    set({ fretboardHeight: Math.max(150, Math.min(320, fretboardHeight)) }),
+}));

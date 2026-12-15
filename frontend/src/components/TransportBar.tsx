@@ -1,6 +1,7 @@
 import {
   ChevronUp,
   GripHorizontal,
+  ListOrdered,
   Loader2,
   PanelBottom,
   Pause,
@@ -159,11 +160,17 @@ export function TransportBar({
             <button
               type="button"
               onClick={onPlayPause}
-              className="h-8 px-3 rounded-md flex items-center justify-center gap-1.5 bg-[#3b82f6] hover:bg-[#2563eb] active:scale-95 text-white text-xs font-semibold transition-all duration-150 cursor-pointer"
+              className={`h-8 px-3.5 rounded-md flex items-center justify-center gap-1.5 active:scale-95 text-xs font-semibold transition-all duration-150 cursor-pointer ${
+                countInBeat !== null
+                  ? 'bg-[#f59e0b] hover:bg-[#d97706] text-[#121417]'
+                  : isPlaying
+                    ? 'bg-[#10b981] hover:bg-[#059669] text-[#052e16]'
+                    : 'bg-[#3b82f6] hover:bg-[#2563eb] text-white'
+              }`}
               title="Play / Pause (Space)"
             >
               {countInBeat !== null ? (
-                <span className="font-mono tabular-nums px-1">Count {countInBeat}</span>
+                <span className="font-mono tabular-nums px-0.5">Count {countInBeat}</span>
               ) : isPlaying ? (
                 <>
                   <Pause className="w-3.5 h-3.5 fill-current" />
@@ -250,6 +257,25 @@ export function TransportBar({
             </select>
           </div>
 
+          {/* Separate Count-in (1 bar roll-in) toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !countInEnabled;
+              if (next) void metronome.preload();
+              setCountInEnabled(next);
+            }}
+            className={`h-8 px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+              countInEnabled
+                ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fde68a]'
+                : 'bg-[#22262e] border-[#3c4352] text-[#cbd5e1] hover:text-white hover:bg-[#2a303a]'
+            }`}
+            title="Count-in 1 bar (1·2·3·4) before playback starts"
+          >
+            <ListOrdered className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Count-in</span>
+          </button>
+
           {/* Metronome Split Toggle + Settings Popover */}
           <div className="relative" ref={metroMenuRef}>
             <div className="flex items-center">
@@ -303,7 +329,6 @@ export function TransportBar({
                       setMetronomeEnabled(false);
                       setMetronomeVolume(0.75);
                       setMetronomeMode('click');
-                      setCountInEnabled(false);
                     }}
                     className="text-[11px] text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
                   >
@@ -374,22 +399,6 @@ export function TransportBar({
                   </div>
                 </div>
 
-                {/* Count-in (1-bar rollback/roll-in before play) */}
-                <label className="flex items-center justify-between pt-1 border-t border-[#2b303a] cursor-pointer">
-                  <div>
-                    <span className="text-xs text-[#f3f4f6] block">Count-in (1 bar)</span>
-                    <span className="text-[11px] text-[#94a3b8]">1 · 2 · 3 · 4 before play</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={countInEnabled}
-                    onChange={(e) => {
-                      if (e.target.checked) void metronome.preload();
-                      setCountInEnabled(e.target.checked);
-                    }}
-                    className="w-4 h-4 cursor-pointer"
-                  />
-                </label>
               </div>
             )}
           </div>

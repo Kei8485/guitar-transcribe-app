@@ -135,6 +135,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     isLooping,
     isScoreRendering,
     currentBarIndex,
+    countInBeat,
     setIsPlaying,
     setIsPlayerReady,
     setIsScoreRendering,
@@ -459,8 +460,40 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   return (
     <div
       ref={scrollRef}
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#121417] px-4 py-4"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#121417] px-4 py-4 relative"
     >
+      {/* Noticeable Count-in HUD overlay while counting 1-2-3-4 */}
+      {countInBeat !== null && (
+        <div className="sticky top-2 z-30 flex justify-center pointer-events-none">
+          <div className="flex items-center gap-3 px-4 py-2 rounded-lg border border-[#f59e0b]/60 bg-[#191c21]/95 shadow-xl">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[#fbbf24]">
+              Count-in
+            </span>
+            <div className="flex items-center gap-1.5 font-mono tabular-nums">
+              {Array.from({ length: Math.max(1, score.timeSignature[0] || 4) }, (_, i) => {
+                const beatNum = i + 1;
+                const isCurrent = countInBeat === beatNum;
+                const isPast = beatNum < countInBeat;
+                return (
+                  <span
+                    key={beatNum}
+                    className={`w-7 h-7 rounded-md flex items-center justify-center text-sm font-bold transition-all duration-100 ${
+                      isCurrent
+                        ? 'bg-[#f59e0b] text-[#121417] scale-110'
+                        : isPast
+                          ? 'bg-[#f59e0b]/20 text-[#fbbf24]'
+                          : 'bg-[#22262e] text-[#64748b]'
+                    }`}
+                  >
+                    {beatNum}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       <p className="sr-only" role="status">
         {isScoreRendering ? 'Rendering tablature' : ''}
       </p>

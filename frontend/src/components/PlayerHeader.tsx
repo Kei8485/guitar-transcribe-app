@@ -7,7 +7,8 @@ type PlayerHeaderProps = {
   onSelectPhrase: (phraseIndex: number) => void;
 };
 
-const SCALE_OPTIONS: ScaleType[] = ['minorPent', 'minor', 'blues', 'major', 'majorPent'];
+const MINOR_SCALES: ScaleType[] = ['minorPent', 'minor', 'blues'];
+const MAJOR_SCALES: ScaleType[] = ['majorPent', 'major'];
 
 export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
   const {
@@ -24,7 +25,11 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
     score.tracks[0];
 
   const neckSummary = activeTrack ? getNeckRangeSummary(activeTrack.bars) : 'Open position';
-  const currentScale: ScaleType = scaleOverride ?? score.key?.scale ?? 'minorPent';
+  const detectedScale = score.key?.scale ?? 'minorPent';
+  const isMajorKey = detectedScale === 'major' || detectedScale === 'majorPent';
+  const scaleOptions = isMajorKey ? MAJOR_SCALES : MINOR_SCALES;
+  const currentScale: ScaleType =
+    scaleOverride && scaleOptions.includes(scaleOverride) ? scaleOverride : detectedScale;
   const tonic = score.key?.tonic ?? 'A';
   const phraseCount = score.phrases.length;
 
@@ -110,7 +115,7 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
             onChange={(e) => setScaleOverride(e.target.value as ScaleType)}
             className="studio-select min-w-[144px]"
           >
-            {SCALE_OPTIONS.map((sc) => (
+            {scaleOptions.map((sc) => (
               <option key={sc} value={sc}>
                 {SCALE_LABELS[sc]}
               </option>

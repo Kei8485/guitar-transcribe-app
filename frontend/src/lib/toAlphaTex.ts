@@ -36,11 +36,8 @@ function formatTrack(track: Track, score: Score): string {
 }
 
 export function toAlphaTex(score: Score, viewMode: TrackViewMode = 'lead'): string {
-  const header = [
-    `\\title "${score.title.replace(/"/g, '\\"')}"`,
-    `\\tempo ${Math.round(score.tempo.bpm)}`,
-    '.',
-  ].join('\n');
+  // Omit \title so alphaTab does not render a redundant serif header above the tab
+  const header = [`\\tempo ${Math.round(score.tempo.bpm)}`, '.'].join('\n');
 
   const lead = score.tracks.find((t) => t.name === 'Lead');
   const rhythm = score.tracks.find((t) => t.name === 'Rhythm');

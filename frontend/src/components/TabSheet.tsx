@@ -1,5 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
-import { useEffect, useImperativeHandle, useRef } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { toAlphaTex } from '../lib/toAlphaTex';
 import { usePlayerStore, type FretNoteMarker } from '../store/playerStore';
 
@@ -33,18 +33,99 @@ function mapAlphaTabBeatNotes(beat: alphaTab.model.Beat | null | undefined): Fre
   }));
 }
 
+function createStudioSettings(opts: {
+  enablePlayer: boolean;
+  scrollEl: HTMLDivElement | null;
+  barsPerRow: number;
+}): alphaTab.Settings {
+  const settings = new alphaTab.Settings();
+  settings.core.fontDirectory = '/alphatab/font/';
+  settings.core.useWorkers = false;
+
+  settings.display.layoutMode = alphaTab.LayoutMode.Page;
+  settings.display.staveProfile = alphaTab.StaveProfile.Tab;
+  settings.display.barsPerRow = opts.barsPerRow;
+  settings.display.scale = 1.0;
+
+  // Typography: Instrument Sans + IBM Plex Mono for crisp fret numbers
+  settings.display.resources.tablatureFont = new alphaTab.model.Font('IBM Plex Mono', 13, alphaTab.model.FontStyle.Plain, alphaTab.model.FontWeight.Bold);
+  settings.display.resources.barNumberFont = new alphaTab.model.Font('IBM Plex Mono', 11, alphaTab.model.FontStyle.Plain);
+  settings.display.resources.effectFont = new alphaTab.model.Font('Archivo', 11, alphaTab.model.FontStyle.Plain);
+  settings.display.resources.wordsFont = new alphaTab.model.Font('Archivo', 12, alphaTab.model.FontStyle.Plain);
+
+  // Warm charcoal studio glyph palette
+  settings.display.resources.mainGlyphColor = alphaTab.model.Color.fromJson('#ececef')!;
+  settings.display.resources.secondaryGlyphColor = alphaTab.model.Color.fromJson('#9898a6')!;
+  settings.display.resources.staffLineColor = alphaTab.model.Color.fromJson('#2d2d36')!;
+  settings.display.resources.barSeparatorColor = alphaTab.model.Color.fromJson('#3d3d4a')!;
+  settings.display.resources.barNumberColor = alphaTab.model.Color.fromJson('#71717e')!;
+  settings.display.resources.scoreInfoColor = alphaTab.model.Color.fromJson('#b4b4c0')!;
+
+  settings.player.enablePlayer = opts.enablePlayer;
+  settings.player.enableCursor = opts.enablePlayer;
+  settings.player.enableUserInteraction = opts.enablePlayer;
+  if (opts.enablePlayer) {
+    settings.player.soundFont = '/alphatab/soundfont/sonivox.sf3';
+    if (opts.scrollEl) {
+      settings.player.scrollElement = opts.scrollEl;
+    }
+    settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
+    settings.player.scrollOffsetY = -80;
+  }
+
+  return settings;
+}
+
+function TabSkeleton() {
+  return (
+    <div
+      className="space-y-8 py-4 px-2"
+      aria-busy="true"
+      aria-hidden="true"
+    >
+      {[0, 1].map((row) => (
+        <div key={row} className="space-y-2.5">
+          <div className="flex items-center gap-3">
+            <div className="skeleton-bar h-3 w-12" />
+            <div className="skeleton-bar h-3 w-20" />
+          </div>
+          <div className="border border-[#222229] bg-[#131316] rounded-md p-4 space-y-2.5">
+            {[0, 1, 2, 3, 4, 5].map((line) => (
+              <div key={line} className="flex items-center gap-4">
+                <div className="skeleton-bar h-[2px] flex-1" />
+                <div className="skeleton-bar h-3 w-6" />
+                <div className="skeleton-bar h-[2px] flex-1" />
+                <div className="skeleton-bar h-3 w-6" />
+                <div className="skeleton-bar h-[2px] flex-1" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function TabSheet({ apiHandleRef }: TabSheetProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const primaryContainerRef = useRef<HTMLDivElement | null>(null);
+  const secondaryContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
+
+  const primaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
+  const secondaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
+  const [secondaryReady, setSecondaryReady] = useState(false);
 
   const {
     score,
     trackView,
     speed,
     isLooping,
+    isScoreRendering,
+    currentBarIndex,
     setIsPlaying,
     setIsPlayerReady,
+    setIsScoreRendering,
+    setSoundFontProgress,
     setTime,
     setCurrentBarIndex,
     setBeatMarkers,
@@ -52,40 +133,38 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     setHasCustomLoopRange,
   } = usePlayerStore();
 
+  // Primary alphaTab instance (drives audio + primary tab column)
   useEffect(() => {
-    const el = containerRef.current;
+    const el = primaryContainerRef.current;
     const scrollEl = scrollRef.current;
     if (!el || !scrollEl) return;
 
-    const settings = new alphaTab.Settings();
-    settings.core.fontDirectory = '/alphatab/font/';
-    settings.core.useWorkers = false;
-
-    settings.display.layoutMode = alphaTab.LayoutMode.Page;
-    settings.display.barsPerRow = 4;
-    settings.display.scale = 1.0;
-
-    // Dark studio theme colors for alphaTab SVG
-    settings.display.resources.mainGlyphColor = alphaTab.model.Color.fromJson('#e4e4e7')!;
-    settings.display.resources.secondaryGlyphColor = alphaTab.model.Color.fromJson('#a1a1aa')!;
-    settings.display.resources.staffLineColor = alphaTab.model.Color.fromJson('#30343d')!;
-    settings.display.resources.barSeparatorColor = alphaTab.model.Color.fromJson('#3f4451')!;
-    settings.display.resources.barNumberColor = alphaTab.model.Color.fromJson('#71717a')!;
-    settings.display.resources.scoreInfoColor = alphaTab.model.Color.fromJson('#d4d4d8')!;
-
-    settings.player.enablePlayer = true;
-    settings.player.enableCursor = true;
-    settings.player.enableUserInteraction = true;
-    settings.player.soundFont = '/alphatab/soundfont/sonivox.sf3';
-    settings.player.scrollElement = scrollEl;
-    settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
-    settings.player.scrollOffsetY = -80;
+    const settings = createStudioSettings({
+      enablePlayer: true,
+      scrollEl,
+      barsPerRow: usePlayerStore.getState().trackView === 'both' ? 2 : 4,
+    });
 
     const api = new alphaTab.AlphaTabApi(el, settings);
-    apiRef.current = api;
+    primaryApiRef.current = api;
+
+    api.soundFontLoad.on((e) => {
+      if (e.total > 0) {
+        setSoundFontProgress((e.loaded / e.total) * 100);
+      }
+    });
 
     api.playerReady.on(() => {
+      setSoundFontProgress(100);
       setIsPlayerReady(true);
+    });
+
+    api.renderStarted.on(() => {
+      setIsScoreRendering(true);
+    });
+
+    api.renderFinished.on(() => {
+      setIsScoreRendering(false);
     });
 
     api.playerStateChanged.on((e) => {
@@ -123,28 +202,74 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
     return () => {
       api.destroy();
-      apiRef.current = null;
+      primaryApiRef.current = null;
       setIsPlayerReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-render AlphaTex when score or trackView changes
+  // Re-render primary column when score or trackView changes
   useEffect(() => {
-    const api = apiRef.current;
+    const api = primaryApiRef.current;
     if (!api) return;
+    setIsScoreRendering(true);
+    api.settings.display.barsPerRow = trackView === 'both' ? 2 : 4;
+    api.updateSettings();
+    // In 'both' mode, load both tracks into primary synth so both guitars play aloud,
+    // while primary renders track 0 (Lead) visually and secondary renders Rhythm beside it.
     api.tex(toAlphaTex(score, trackView));
-  }, [score, trackView]);
+  }, [score, trackView, setIsScoreRendering]);
+
+  // Secondary alphaTab instance (Rhythm column when trackView === 'both')
+  useEffect(() => {
+    if (trackView !== 'both') {
+      if (secondaryApiRef.current) {
+        secondaryApiRef.current.destroy();
+        secondaryApiRef.current = null;
+      }
+      setSecondaryReady(false);
+      return;
+    }
+
+    const el = secondaryContainerRef.current;
+    if (!el) return;
+
+    setSecondaryReady(false);
+    const settings = createStudioSettings({
+      enablePlayer: false,
+      scrollEl: null,
+      barsPerRow: 2,
+    });
+
+    const api = new alphaTab.AlphaTabApi(el, settings);
+    secondaryApiRef.current = api;
+
+    api.renderFinished.on(() => {
+      setSecondaryReady(true);
+    });
+
+    api.noteMouseDown.on((note) => {
+      if (!note) return;
+      setSelectedNotes([{ string: 7 - note.string, fret: note.fret, track: 'Rhythm' }]);
+    });
+
+    api.tex(toAlphaTex(score, 'rhythm'));
+
+    return () => {
+      api.destroy();
+      secondaryApiRef.current = null;
+    };
+  }, [trackView, score, setSelectedNotes]);
 
   // Sync speed & loop state
   useEffect(() => {
-    const api = apiRef.current;
+    const api = primaryApiRef.current;
     if (!api) return;
     api.playbackSpeed = speed;
   }, [speed]);
 
   useEffect(() => {
-    const api = apiRef.current;
+    const api = primaryApiRef.current;
     if (!api) return;
     api.isLooping = isLooping;
   }, [isLooping]);
@@ -153,15 +278,15 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     apiHandleRef,
     () => ({
       playPause: () => {
-        apiRef.current?.playPause();
+        primaryApiRef.current?.playPause();
       },
       stop: () => {
-        apiRef.current?.stop();
+        primaryApiRef.current?.stop();
         setBeatMarkers([], []);
         setCurrentBarIndex(0);
       },
       seekToBar: (barIndex: number) => {
-        const api = apiRef.current;
+        const api = primaryApiRef.current;
         if (!api?.score) return;
         const masterBar = api.score.masterBars[barIndex];
         if (!masterBar) return;
@@ -169,7 +294,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         setCurrentBarIndex(barIndex);
       },
       loopPhrase: (startBar: number, endBar: number) => {
-        const api = apiRef.current;
+        const api = primaryApiRef.current;
         if (!api?.score) return;
         const startMaster = api.score.masterBars[startBar];
         const endMaster = api.score.masterBars[endBar];
@@ -184,7 +309,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         setCurrentBarIndex(startBar);
       },
       clearLoopRange: () => {
-        const api = apiRef.current;
+        const api = primaryApiRef.current;
         if (!api) return;
         api.playbackRange = null;
         api.isLooping = false;
@@ -194,13 +319,73 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     [setBeatMarkers, setCurrentBarIndex]
   );
 
+  const isSplit = trackView === 'both';
+
   return (
     <div
       ref={scrollRef}
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#111214] px-4 py-3"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#0e0e10] px-4 py-4"
     >
-      <div className="max-w-6xl mx-auto">
-        <div ref={containerRef} className="at-wrap" />
+      <p className="sr-only" role="status">
+        {isScoreRendering ? 'Rendering tablature' : ''}
+      </p>
+
+      <div className={isSplit ? 'max-w-[1440px] mx-auto' : 'max-w-6xl mx-auto'}>
+        {isScoreRendering && <TabSkeleton />}
+
+        <div
+          className={`transition-opacity duration-200 ${
+            isScoreRendering ? 'opacity-0 h-0 overflow-hidden' : 'opacity-100'
+          } ${isSplit ? 'grid grid-cols-1 lg:grid-cols-2 gap-5 items-start' : ''}`}
+        >
+          {/* Primary Column (Lead / Rhythm / or Lead in Split view) */}
+          <div
+            className={
+              isSplit
+                ? 'rounded-lg border border-[#25252c] bg-[#121215] overflow-hidden'
+                : ''
+            }
+          >
+            {isSplit && (
+              <div className="h-9 px-3.5 border-b border-[#222229] bg-[#16161a] flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#e5a044]" />
+                  <span className="font-semibold text-[#ececef]">Lead Guitar</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#71717e] tabular-nums">
+                  Bar {currentBarIndex + 1}
+                </span>
+              </div>
+            )}
+            <div className={isSplit ? 'p-3' : ''}>
+              <div ref={primaryContainerRef} className="at-wrap" />
+            </div>
+          </div>
+
+          {/* Secondary Column (Rhythm Guitar side-by-side when trackView === 'both') */}
+          {isSplit && (
+            <div className="rounded-lg border border-[#25252c] bg-[#121215] overflow-hidden">
+              <div className="h-9 px-3.5 border-b border-[#222229] bg-[#16161a] flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#6ba3be]" />
+                  <span className="font-semibold text-[#ececef]">Rhythm Guitar</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#71717e] tabular-nums">
+                  Synced · Bar {currentBarIndex + 1}
+                </span>
+              </div>
+              <div className="p-3">
+                {!secondaryReady && <TabSkeleton />}
+                <div
+                  ref={secondaryContainerRef}
+                  className={`at-wrap transition-opacity duration-200 ${
+                    secondaryReady ? 'opacity-100' : 'opacity-0 h-0 overflow-hidden'
+                  }`}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

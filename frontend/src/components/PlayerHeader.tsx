@@ -31,24 +31,24 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
   const trackButtons: { id: TrackViewMode; label: string }[] = [
     { id: 'lead', label: 'Lead' },
     { id: 'rhythm', label: 'Rhythm' },
-    { id: 'both', label: 'Both' },
+    { id: 'both', label: 'Both (Split)' },
   ];
 
   return (
-    <header className="shrink-0 bg-[#181a1d] border-b border-[#272a30] select-none">
+    <header className="shrink-0 bg-[#151518] border-b border-[#25252c]">
       {/* Top row: Title, Track Switcher, Phrase Nav */}
-      <div className="h-10 px-4 flex items-center justify-between gap-4">
+      <div className="h-11 px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="text-sm font-semibold text-zinc-100 truncate">
+          <h1 className="text-sm font-semibold tracking-tight text-[#ececef] truncate">
             {score.title}
-          </span>
-          <span className="text-xs font-mono text-zinc-500 tabular-nums shrink-0">
+          </h1>
+          <span className="text-xs font-mono text-[#71717e] tabular-nums shrink-0">
             {score.tempo.bpm} BPM · {score.timeSignature[0]}/{score.timeSignature[1]}
           </span>
         </div>
 
         {/* Track Switcher */}
-        <div className="flex items-center bg-[#111214] border border-[#272a30] rounded p-0.5">
+        <div className="flex items-center bg-[#0e0e10] border border-[#25252c] rounded-md p-0.5 select-none">
           {trackButtons.map((btn) => {
             const active = trackView === btn.id;
             return (
@@ -56,10 +56,10 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
                 key={btn.id}
                 type="button"
                 onClick={() => setTrackView(btn.id)}
-                className={`px-2.5 py-0.5 text-xs font-medium rounded-sm transition-colors cursor-pointer ${
+                className={`px-3 py-1 text-xs font-medium rounded-[5px] transition-all duration-150 cursor-pointer ${
                   active
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                    ? 'bg-[#e5a044]/15 text-[#f2b45e] border border-[#e5a044]/40'
+                    : 'text-[#9898a6] hover:text-[#ececef] border border-transparent'
                 }`}
               >
                 {btn.label}
@@ -70,24 +70,24 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
 
         {/* Phrase Navigator */}
         {phraseCount > 0 && (
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex items-center gap-1.5 text-xs select-none">
             <button
               type="button"
               disabled={activePhraseIndex <= 0}
               onClick={() => onSelectPhrase(Math.max(0, activePhraseIndex - 1))}
-              className="p-1 rounded border border-[#272a30] bg-[#111214] text-zinc-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              className="p-1 rounded-md border border-[#25252c] bg-[#0e0e10] text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
               title="Previous phrase"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
-            <span className="font-mono tabular-nums text-zinc-300 px-1">
+            <span className="font-mono tabular-nums text-[#d4d4dc] px-1.5">
               Phrase {activePhraseIndex + 1}/{phraseCount}
             </span>
             <button
               type="button"
               disabled={activePhraseIndex >= phraseCount - 1}
               onClick={() => onSelectPhrase(Math.min(phraseCount - 1, activePhraseIndex + 1))}
-              className="p-1 rounded border border-[#272a30] bg-[#111214] text-zinc-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              className="p-1 rounded-md border border-[#25252c] bg-[#0e0e10] text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
               title="Next phrase"
             >
               <ChevronRight className="w-3.5 h-3.5" />
@@ -97,15 +97,18 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
       </div>
 
       {/* Compact info strip */}
-      <div className="h-8 px-4 border-t border-[#22252b] bg-[#141619] flex items-center gap-4 text-xs text-zinc-400 overflow-x-auto">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-zinc-500">Key:</span>
-          <span className="text-zinc-200 font-medium">{tonic}</span>
+      <div className="h-9 px-4 border-t border-[#1e1e24] bg-[#121215] flex items-center gap-4 text-xs text-[#9898a6] overflow-x-auto">
+        <div className="flex items-center gap-2 shrink-0">
+          <label htmlFor="scale-select" className="text-[#636370]">
+            Key
+          </label>
+          <span className="text-[#ececef] font-semibold font-mono">{tonic}</span>
           <select
-            aria-label="Scale overlay"
+            id="scale-select"
+            name="scale"
             value={currentScale}
             onChange={(e) => setScaleOverride(e.target.value as ScaleType)}
-            className="bg-[#111214] border border-[#272a30] rounded px-1.5 py-0.5 text-xs text-zinc-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
+            className="studio-select min-w-[136px]"
           >
             {SCALE_OPTIONS.map((sc) => (
               <option key={sc} value={sc}>
@@ -115,18 +118,18 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
           </select>
         </div>
 
-        <span className="text-zinc-700">|</span>
+        <span className="text-[#2b2b34]" aria-hidden="true">|</span>
 
         <div className="shrink-0">
-          <span className="text-zinc-500">Tuning: </span>
-          <span className="text-zinc-200 font-mono">{score.tuningName}</span>
+          <span className="text-[#636370]">Tuning </span>
+          <span className="text-[#d4d4dc] font-mono">{score.tuningName}</span>
         </div>
 
-        <span className="text-zinc-700">|</span>
+        <span className="text-[#2b2b34]" aria-hidden="true">|</span>
 
         <div className="shrink-0">
-          <span className="text-zinc-500">Neck: </span>
-          <span className="text-zinc-200 font-mono tabular-nums">{neckSummary}</span>
+          <span className="text-[#636370]">Neck </span>
+          <span className="text-[#d4d4dc] font-mono tabular-nums">{neckSummary}</span>
         </div>
       </div>
     </header>

@@ -90,7 +90,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#111214] text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#0e0e10] text-[#ececef] overflow-hidden">
       <PlayerHeader onSelectPhrase={handleSelectPhrase} />
 
       <TabSheet apiHandleRef={tabRef} />
@@ -102,24 +102,30 @@ export default function App() {
         onClearLoop={() => tabRef.current?.clearLoopRange()}
       />
 
-      {showFretboard && (
-        <div style={{ height: `${fretboardHeight}px` }} className="shrink-0">
-          <Fretboard
-            tuning={score.tuning}
-            capo={score.capo}
-            activeNotes={activeNotes}
-            nextNotes={nextNotes}
-            selectedNotes={selectedNotes}
-            activeBox={activeBox}
-            keyInfo={effectiveKey}
-            showScale={showScale}
-            labelMode={fretLabelMode}
-            viewMode={fretboardView}
-            onToggleLabelMode={toggleFretLabelMode}
-            onChangeViewMode={setFretboardView}
-          />
+      <div
+        className={`shrink-0 grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+          showFretboard ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="overflow-hidden">
+          <div style={{ height: `${fretboardHeight}px` }}>
+            <Fretboard
+              tuning={score.tuning}
+              capo={score.capo}
+              activeNotes={activeNotes}
+              nextNotes={nextNotes}
+              selectedNotes={selectedNotes}
+              activeBox={activeBox}
+              keyInfo={effectiveKey}
+              showScale={showScale}
+              labelMode={fretLabelMode}
+              viewMode={fretboardView}
+              onToggleLabelMode={toggleFretLabelMode}
+              onChangeViewMode={setFretboardView}
+            />
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

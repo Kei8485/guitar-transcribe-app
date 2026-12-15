@@ -13,6 +13,8 @@ type PlayerState = {
   trackView: TrackViewMode;
   isPlaying: boolean;
   isPlayerReady: boolean;
+  isScoreRendering: boolean;
+  soundFontProgress: number; // 0..100
   currentTimeMs: number;
   durationMs: number;
   speed: number;
@@ -34,6 +36,8 @@ type PlayerState = {
   setTrackView: (view: TrackViewMode) => void;
   setIsPlaying: (playing: boolean) => void;
   setIsPlayerReady: (ready: boolean) => void;
+  setIsScoreRendering: (rendering: boolean) => void;
+  setSoundFontProgress: (progress: number) => void;
   setTime: (currentMs: number, durationMs: number) => void;
   setSpeed: (speed: number) => void;
   setIsLooping: (looping: boolean) => void;
@@ -55,6 +59,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   trackView: 'lead',
   isPlaying: false,
   isPlayerReady: false,
+  isScoreRendering: true,
+  soundFontProgress: 0,
   currentTimeMs: 0,
   durationMs: 0,
   speed: 1,
@@ -76,6 +82,9 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setTrackView: (trackView) => set({ trackView }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   setIsPlayerReady: (isPlayerReady) => set({ isPlayerReady }),
+  setIsScoreRendering: (isScoreRendering) => set({ isScoreRendering }),
+  setSoundFontProgress: (soundFontProgress) =>
+    set({ soundFontProgress: Math.max(0, Math.min(100, Math.round(soundFontProgress))) }),
   setTime: (currentTimeMs, durationMs) => set({ currentTimeMs, durationMs }),
   setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1, Number(speed.toFixed(2)))) }),
   setIsLooping: (isLooping) => set({ isLooping }),

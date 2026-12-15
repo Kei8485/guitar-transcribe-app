@@ -1,4 +1,13 @@
-import { GripHorizontal, PanelBottom, Pause, Play, Repeat, RotateCcw, Volume2 } from 'lucide-react';
+import {
+  GripHorizontal,
+  Loader2,
+  PanelBottom,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  Volume2,
+} from 'lucide-react';
 import { useRef } from 'react';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -27,6 +36,7 @@ export function TransportBar({
   const {
     isPlaying,
     isPlayerReady,
+    soundFontProgress,
     currentTimeMs,
     durationMs,
     speed,
@@ -63,7 +73,7 @@ export function TransportBar({
   };
 
   return (
-    <div className="shrink-0 bg-[#181a1d] border-y border-[#272a30] select-none">
+    <div className="shrink-0 bg-[#151518] border-y border-[#25252c] select-none">
       {/* Subtle resize handle for fretboard dock */}
       {showFretboard && (
         <div
@@ -71,40 +81,66 @@ export function TransportBar({
           onPointerMove={handleResizePointerMove}
           onPointerUp={handleResizePointerUp}
           onPointerCancel={handleResizePointerUp}
-          className="h-2 flex items-center justify-center cursor-ns-resize hover:bg-cyan-500/15 transition-colors border-b border-[#22252b]"
+          className="h-2.5 flex items-center justify-center cursor-ns-resize hover:bg-[#e5a044]/10 transition-colors border-b border-[#1e1e24]"
           title="Drag to resize fretboard height"
         >
-          <GripHorizontal className="w-3.5 h-3.5 text-zinc-600" />
+          <GripHorizontal className="w-3.5 h-3.5 text-[#52525e]" />
         </div>
       )}
 
-      <div className="h-11 px-4 flex items-center justify-between gap-3">
-        {/* Left: Play / Stop / Timecode */}
+      <div className="h-12 px-4 flex items-center justify-between gap-3">
+        {/* Left: Honest Synth Loading Progress OR Play / Stop / Timecode */}
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            disabled={!isPlayerReady}
-            onClick={onPlayPause}
-            className="w-8 h-8 rounded flex items-center justify-center bg-cyan-500 hover:bg-cyan-400 text-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            title="Play / Pause (Space)"
-          >
-            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-          </button>
+          {!isPlayerReady ? (
+            <div
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border border-[#25252c] bg-[#0e0e10]"
+              role="status"
+            >
+              <Loader2 className="w-3.5 h-3.5 text-[#e5a044] studio-spinner shrink-0" />
+              <div className="flex flex-col gap-1 min-w-[116px]">
+                <div className="flex items-center justify-between text-[11px] leading-none">
+                  <span className="text-[#9898a6]">Loading synth</span>
+                  <span className="font-mono tabular-nums text-[#ececef]">
+                    {soundFontProgress}%
+                  </span>
+                </div>
+                <div className="h-1 w-full rounded-full bg-[#25252c] overflow-hidden">
+                  <div
+                    className="h-full bg-[#e5a044] transition-all duration-200 ease-out"
+                    style={{ width: `${Math.max(8, soundFontProgress)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onPlayPause}
+              className="w-8 h-8 rounded-md flex items-center justify-center bg-[#e5a044] hover:bg-[#f2b45e] active:scale-95 text-[#0e0e10] transition-all duration-150 cursor-pointer"
+              title="Play / Pause (Space)"
+            >
+              {isPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"
             disabled={!isPlayerReady}
             onClick={onStop}
-            className="w-7 h-7 rounded border border-[#272a30] bg-[#111214] flex items-center justify-center text-zinc-400 hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+            className="w-7 h-7 rounded-md border border-[#25252c] bg-[#0e0e10] flex items-center justify-center text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] disabled:opacity-35 transition-colors cursor-pointer"
             title="Reset to start"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
 
-          <span className="text-xs font-mono tabular-nums text-zinc-300 ml-1">
+          <span className="text-xs font-mono tabular-nums text-[#d4d4dc] ml-1">
             {formatTime(currentTimeMs)}{' '}
-            <span className="text-zinc-600">/</span>{' '}
-            <span className="text-zinc-400">{formatTime(durationMs)}</span>
+            <span className="text-[#52525e]">/</span>{' '}
+            <span className="text-[#71717e]">{formatTime(durationMs)}</span>
           </span>
         </div>
 
@@ -112,17 +148,11 @@ export function TransportBar({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              if (isLooping) {
-                setIsLooping(false);
-              } else {
-                setIsLooping(true);
-              }
-            }}
-            className={`px-2.5 py-1 rounded border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            onClick={() => setIsLooping(!isLooping)}
+            className={`px-2.5 py-1 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               isLooping
-                ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
-                : 'bg-[#111214] border-[#272a30] text-zinc-300 hover:text-white'
+                ? 'bg-[#60a5fa]/15 border-[#60a5fa]/45 text-[#93c5fd]'
+                : 'bg-[#0e0e10] border-[#25252c] text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e]'
             }`}
             title="Toggle loop (L)"
           >
@@ -133,7 +163,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={onLoopPhrase}
-            className="px-2.5 py-1 rounded border border-[#272a30] bg-[#111214] text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            className="px-2.5 py-1 rounded-md border border-[#25252c] bg-[#0e0e10] text-xs text-[#9898a6] hover:text-[#ececef] hover:border-[#34343e] transition-colors cursor-pointer"
             title="Loop current phrase"
           >
             Loop phrase
@@ -143,7 +173,7 @@ export function TransportBar({
             <button
               type="button"
               onClick={onClearLoop}
-              className="px-2 py-1 rounded text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              className="px-2 py-1 rounded-md text-[11px] text-[#93c5fd] hover:text-[#bfdbfe] hover:bg-[#60a5fa]/10 transition-colors cursor-pointer"
               title="Clear selected loop range"
             >
               Clear range
@@ -151,12 +181,15 @@ export function TransportBar({
           )}
 
           <div className="flex items-center gap-1.5 ml-1">
-            <span className="text-xs text-zinc-500 hidden sm:inline">Speed</span>
+            <label htmlFor="speed-select" className="text-xs text-[#636370] hidden sm:inline">
+              Speed
+            </label>
             <select
-              aria-label="Playback speed"
+              id="speed-select"
+              name="speed"
               value={speed}
               onChange={(e) => setSpeed(Number(e.target.value))}
-              className="bg-[#111214] border border-[#272a30] rounded px-2 py-1 text-xs font-mono tabular-nums text-zinc-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
+              className="studio-select font-mono tabular-nums min-w-[70px]"
             >
               {SPEED_OPTIONS.map((sp) => (
                 <option key={sp} value={sp}>
@@ -170,13 +203,13 @@ export function TransportBar({
         {/* Right: Audio source + Scale + Fretboard */}
         <div className="flex items-center gap-2">
           <div
-            className="hidden md:flex items-center bg-[#111214] border border-[#272a30] rounded p-0.5 text-xs"
+            className="hidden md:flex items-center bg-[#0e0e10] border border-[#25252c] rounded-md p-0.5 text-xs"
             title="Original & Guitar-only audio sync arrives in Phase 4"
           >
-            <span className="px-2 py-0.5 text-zinc-600 cursor-not-allowed">Original</span>
-            <span className="px-2 py-0.5 text-zinc-600 cursor-not-allowed">Guitar</span>
-            <span className="px-2 py-0.5 rounded-sm bg-zinc-700/60 text-zinc-100 flex items-center gap-1">
-              <Volume2 className="w-3 h-3 text-cyan-400" />
+            <span className="px-2 py-0.5 text-[#52525e] cursor-not-allowed">Original</span>
+            <span className="px-2 py-0.5 text-[#52525e] cursor-not-allowed">Guitar</span>
+            <span className="px-2 py-0.5 rounded-[4px] bg-[#1e1e24] text-[#ececef] flex items-center gap-1 border border-[#2f2f38]">
+              <Volume2 className="w-3 h-3 text-[#e5a044]" />
               Synth
             </span>
           </div>
@@ -184,10 +217,10 @@ export function TransportBar({
           <button
             type="button"
             onClick={toggleScale}
-            className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md border text-xs font-medium transition-all duration-150 cursor-pointer ${
               showScale
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-[#111214] border-[#272a30] text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[#1e1e24] border-[#3d3d4a] text-[#ececef]'
+                : 'bg-[#0e0e10] border-[#25252c] text-[#71717e] hover:text-[#d4d4dc]'
             }`}
             title="Toggle scale shape overlay"
           >
@@ -197,10 +230,10 @@ export function TransportBar({
           <button
             type="button"
             onClick={toggleFretboard}
-            className={`px-2.5 py-1 rounded border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               showFretboard
-                ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
-                : 'bg-[#111214] border-[#272a30] text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[#1e1e24] border-[#3d3d4a] text-[#ececef]'
+                : 'bg-[#0e0e10] border-[#25252c] text-[#71717e] hover:text-[#d4d4dc]'
             }`}
             title="Show / Hide fretboard (F)"
           >

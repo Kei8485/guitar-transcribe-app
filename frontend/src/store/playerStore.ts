@@ -33,6 +33,7 @@ type PlayerState = {
   scaleOverride: ScaleType | null;
   fretLabelMode: FretLabelMode;
   fretboardView: 'box' | 'full';
+  fretboardTrack: 'lead' | 'rhythm';
   fretboardHeight: number;
 
   metronomeEnabled: boolean;
@@ -61,6 +62,7 @@ type PlayerState = {
   setScaleOverride: (scale: ScaleType | null) => void;
   setFretLabelMode: (mode: FretLabelMode) => void;
   setFretboardView: (view: 'box' | 'full') => void;
+  setFretboardTrack: (track: 'lead' | 'rhythm') => void;
   setFretboardHeight: (height: number) => void;
 
   setMetronomeEnabled: (enabled: boolean) => void;
@@ -95,6 +97,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   scaleOverride: null,
   fretLabelMode: 'fret',
   fretboardView: 'full',
+  fretboardTrack: 'lead',
   fretboardHeight: 205,
 
   metronomeEnabled: false,
@@ -111,7 +114,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setSoundFontProgress: (soundFontProgress) =>
     set({ soundFontProgress: Math.max(0, Math.min(100, Math.round(soundFontProgress))) }),
   setTime: (currentTimeMs, durationMs) => set({ currentTimeMs, durationMs }),
-  setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1, Number(speed.toFixed(2)))) }),
+  setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1.5, Number(speed.toFixed(2)))) }),
   setSynthVolume: (synthVolume) => set({ synthVolume: Math.max(0, Math.min(1, synthVolume)) }),
   setIsLooping: (isLooping) => set({ isLooping }),
   setHasCustomLoopRange: (hasCustomLoopRange) => set({ hasCustomLoopRange }),
@@ -133,6 +136,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setScaleOverride: (scaleOverride) => set({ scaleOverride }),
   setFretLabelMode: (fretLabelMode) => set({ fretLabelMode }),
   setFretboardView: (fretboardView) => set({ fretboardView }),
+  setFretboardTrack: (fretboardTrack) => set({ fretboardTrack }),
   setFretboardHeight: (fretboardHeight) =>
     set({ fretboardHeight: Math.max(150, Math.min(320, fretboardHeight)) }),
 

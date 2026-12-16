@@ -216,6 +216,11 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     });
 
     api.playedBeatChanged.on((beat) => {
+      const st = usePlayerStore.getState();
+      if (st.trackView === 'both' && st.fretboardTrack !== 'lead') {
+        if (beat) setCurrentBarIndex(beat.voice?.bar?.index ?? 0);
+        return;
+      }
       if (!beat) {
         setBeatMarkers([], []);
         return;
@@ -264,8 +269,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       }
     });
 
-    // Load initial score
-    api.tex(toAlphaTex(usePlayerStore.getState().score, usePlayerStore.getState().trackView));
+    // Load initial score (in 'both' mode, primary renders & plays Lead while secondary renders & plays Rhythm)
+    const initState = usePlayerStore.getState();
+    api.tex(toAlphaTex(initState.score, initState.trackView === 'both' ? 'lead' : initState.trackView));
 
     return () => {
       if (countInTimerRef.current !== null) {
@@ -287,9 +293,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     setIsScoreRendering(true);
     api.settings.display.barsPerRow = trackView === 'both' ? 2 : 3;
     api.updateSettings();
-    // In 'both' mode, load both tracks into primary synth so both guitars play aloud,
-    // while primary renders track 0 (Lead) visually and secondary renders Rhythm beside it.
-    api.tex(toAlphaTex(score, trackView));
+    // In 'both' mode, primary renders & plays Lead while secondary renders & plays Rhythm
+    api.tex(toAlphaTex(score, trackView === 'both' ? 'lead' : trackView));
   }, [score, trackView, setIsScoreRendering]);
 
   // Secondary alphaTab instance (Rhythm column when trackView === 'both')
@@ -317,9 +322,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     secondaryApiRef.current = api;
 
     api.playerReady.on(() => {
-      api.masterVolume = 0; // Muted: primaryApi plays both tracks aloud
       const pri = primaryApiRef.current;
       const st = usePlayerStore.getState();
+      api.masterVolume = st.synthVolume; // Play Rhythm aloud alongside Lead
       api.playbackSpeed = st.speed;
       api.isLooping = st.isLooping;
       if (pri) {
@@ -329,6 +334,18 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
           api.play();
         }
       }
+    });
+
+    api.playedBeatChanged.on((beat) => {
+      const st = usePlayerStore.getState();
+      if (st.trackView !== 'both' || st.fretboardTrack !== 'rhythm') return;
+      if (!beat) {
+        setBeatMarkers([], []);
+        return;
+      }
+      const active = mapAlphaTabBeatNotes(beat);
+      const next = mapAlphaTabBeatNotes(beat.nextBeat);
+      setBeatMarkers(active, next);
     });
 
     api.renderFinished.on(() => {
@@ -379,9 +396,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   }, [speed]);
 
   useEffect(() => {
-    const api = primaryApiRef.current;
-    if (!api) return;
-    api.masterVolume = synthVolume;
+    if (primaryApiRef.current) primaryApiRef.current.masterVolume = synthVolume;
+    if (secondaryApiRef.current) secondaryApiRef.current.masterVolume = synthVolume;
   }, [synthVolume]);
 
   useEffect(() => {

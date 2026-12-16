@@ -20,6 +20,9 @@ type FretboardProps = {
   showScale: boolean;
   labelMode: FretLabelMode;
   viewMode: 'box' | 'full';
+  showTrackToggle?: boolean;
+  fretboardTrack?: 'lead' | 'rhythm';
+  onChangeFretboardTrack?: (track: 'lead' | 'rhythm') => void;
   onChangeLabelMode: (mode: FretLabelMode) => void;
   onChangeViewMode: (mode: 'box' | 'full') => void;
 };
@@ -38,6 +41,9 @@ export function Fretboard({
   showScale,
   labelMode,
   viewMode,
+  showTrackToggle = false,
+  fretboardTrack = 'lead',
+  onChangeFretboardTrack,
   onChangeLabelMode,
   onChangeViewMode,
 }: FretboardProps) {
@@ -105,6 +111,35 @@ export function Fretboard({
           <span className="text-[#94a3b8] font-mono tabular-nums">
             Active Box: Frets {boxMin}–{boxMax}
           </span>
+
+          {showTrackToggle && onChangeFretboardTrack && (
+            <div className="flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-[11px] ml-1">
+              <button
+                type="button"
+                onClick={() => onChangeFretboardTrack('lead')}
+                className={`px-2 py-0.5 rounded-[4px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                  fretboardTrack === 'lead'
+                    ? 'bg-[#2a303a] text-[#f3f4f6]'
+                    : 'text-[#94a3b8] hover:text-[#f3f4f6]'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#60a5fa]" />
+                Lead
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeFretboardTrack('rhythm')}
+                className={`px-2 py-0.5 rounded-[4px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                  fretboardTrack === 'rhythm'
+                    ? 'bg-[#2a303a] text-[#f3f4f6]'
+                    : 'text-[#94a3b8] hover:text-[#f3f4f6]'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                Rhythm
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Legend + Controls */}

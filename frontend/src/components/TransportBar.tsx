@@ -1,5 +1,6 @@
 import {
   ChevronUp,
+  Gauge,
   GripHorizontal,
   ListOrdered,
   Loader2,
@@ -30,7 +31,7 @@ function formatTime(ms: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-const SPEED_OPTIONS = [0.25, 0.5, 0.75, 0.9, 1];
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25];
 
 export function TransportBar({
   onPlayPause,
@@ -71,15 +72,17 @@ export function TransportBar({
 
   const [metroOpen, setMetroOpen] = useState(false);
   const [synthOpen, setSynthOpen] = useState(false);
+  const [speedOpen, setSpeedOpen] = useState(false);
   const metroMenuRef = useRef<HTMLDivElement | null>(null);
   const synthMenuRef = useRef<HTMLDivElement | null>(null);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
 
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(fretboardHeight);
 
   // Close popovers when clicking outside
   useEffect(() => {
-    if (!metroOpen && !synthOpen) return;
+    if (!metroOpen && !synthOpen && !speedOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (metroMenuRef.current && !metroMenuRef.current.contains(e.target as Node)) {
         setMetroOpen(false);
@@ -87,10 +90,13 @@ export function TransportBar({
       if (synthMenuRef.current && !synthMenuRef.current.contains(e.target as Node)) {
         setSynthOpen(false);
       }
+      if (speedMenuRef.current && !speedMenuRef.current.contains(e.target as Node)) {
+        setSpeedOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [metroOpen, synthOpen]);
+  }, [metroOpen, synthOpen, speedOpen]);
 
   const handleResizePointerDown = (e: React.PointerEvent) => {
     if (!showFretboard) return;
@@ -232,23 +238,73 @@ export function TransportBar({
             <span>Loop</span>
           </button>
 
-          <div className="flex items-center gap-1.5 ml-1">
-            <label htmlFor="speed-select" className="text-xs font-medium text-[#94a3b8] hidden sm:inline">
-              Speed
-            </label>
-            <select
-              id="speed-select"
-              name="speed"
-              value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
-              className="studio-select font-mono tabular-nums min-w-[74px]"
+          {/* Speed Slider Popover (matches Synth Volume layout) */}
+          <div className="relative" ref={speedMenuRef}>
+            <button
+              type="button"
+              onClick={() => setSpeedOpen((o) => !o)}
+              aria-expanded={speedOpen}
+              className={`h-8 px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                speed !== 1
+                  ? 'bg-[#3b82f6]/18 border-[#60a5fa]/55 text-[#bfdbfe]'
+                  : 'bg-[#22262e] border-[#3c4352] text-[#e2e8f0] hover:text-white hover:bg-[#2a303a]'
+              }`}
+              title="Adjust playback speed ( [ / ] )"
             >
-              {SPEED_OPTIONS.map((sp) => (
-                <option key={sp} value={sp}>
-                  {Math.round(sp * 100)}%
-                </option>
-              ))}
-            </select>
+              <Gauge className="w-3.5 h-3.5 text-[#94a3b8]" />
+              <span className="font-mono tabular-nums">{Math.round(speed * 100)}%</span>
+            </button>
+
+            {speedOpen && (
+              <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-60 rounded-lg border border-[#3c4352] bg-[#191c21] p-3.5 shadow-xl space-y-2.5 z-30">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#f3f4f6]">Speed</span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono tabular-nums text-[#f3f4f6]">
+                      {Math.round(speed * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSpeed(1)}
+                      className="text-[11px] text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Gauge className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
+                  <input
+                    type="range"
+                    aria-label="Playback speed"
+                    min={25}
+                    max={150}
+                    step={1}
+                    value={Math.round(speed * 100)}
+                    onChange={(e) => setSpeed(Number(e.target.value) / 100)}
+                    className="flex-1 cursor-pointer"
+                  />
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 pt-0.5">
+                  {SPEED_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSpeed(preset)}
+                      className={`py-1 rounded text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                        Math.round(speed * 100) === Math.round(preset * 100)
+                          ? 'bg-[#3b82f6]/25 text-[#bfdbfe] border border-[#60a5fa]/45'
+                          : 'bg-[#121417] text-[#94a3b8] hover:text-[#f3f4f6] border border-[#2b303a]'
+                      }`}
+                    >
+                      {Math.round(preset * 100)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Separate Count-in (1 bar roll-in) toggle */}

@@ -22,15 +22,20 @@ export default function App() {
     scaleOverride,
     fretLabelMode,
     fretboardView,
+    fretboardTrack,
     fretboardHeight,
     setFretLabelMode,
     setFretboardView,
+    setFretboardTrack,
   } = usePlayerStore();
 
-  // Compute active fret box from the currently visible track (prefer Lead when Both)
+  // Compute active fret box from the active track (or selected fretboardTrack in Both mode)
+  const targetTrackName =
+    trackView === 'rhythm' || (trackView === 'both' && fretboardTrack === 'rhythm')
+      ? 'rhythm'
+      : 'lead';
   const displayTrack =
-    score.tracks.find((t) => t.name.toLowerCase() === (trackView === 'rhythm' ? 'rhythm' : 'lead')) ??
-    score.tracks[0];
+    score.tracks.find((t) => t.name.toLowerCase() === targetTrackName) ?? score.tracks[0];
   const activeBox = getActiveFretBox(displayTrack?.bars ?? [], currentBarIndex);
 
   const effectiveKey = score.key
@@ -120,6 +125,9 @@ export default function App() {
               showScale={showScale}
               labelMode={fretLabelMode}
               viewMode={fretboardView}
+              showTrackToggle={trackView === 'both'}
+              fretboardTrack={fretboardTrack}
+              onChangeFretboardTrack={setFretboardTrack}
               onChangeLabelMode={setFretLabelMode}
               onChangeViewMode={setFretboardView}
             />

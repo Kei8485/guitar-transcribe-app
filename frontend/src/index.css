@@ -2,12 +2,256 @@
 
 :root {
   color-scheme: dark;
+  interpolate-size: allow-keywords;
+
+  /* Crisp high-contrast dark studio graphite (easy to navigate & scan) */
+  --bg-canvas: #121417;
+  --bg-surface: #191c21;
+  --bg-control: #22262e;
+  --bg-control-hover: #2a303a;
+  --border-subtle: #2b303a;
+  --border-strong: #3c4352;
+
+  /* High-readability text hierarchy (>= 4.5:1 contrast) */
+  --text-primary: #f3f4f6;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  /* Functional guitar-tool accents */
+  --accent-blue: #3b82f6;
+  --accent-blue-bright: #60a5fa;
+  --accent-blue-soft: rgba(59, 130, 246, 0.16);
+  --accent-blue-border: rgba(96, 165, 250, 0.45);
+
+  /* User drag/loop selection & Scale Roots: Warm Gold (zero clash with blue playhead) */
+  --accent-gold: #f59e0b;
+  --accent-gold-bright: #fbbf24;
+  --selection-gold: rgba(245, 158, 11, 0.15);
+  --selection-gold-border: rgba(245, 158, 11, 0.55);
+
+  /* Rhythm track */
+  --rhythm-teal: #10b981;
+
+  /* Out-of-scale chromatic note */
+  --danger-red: #ef4444;
+
+  /* Skeleton tones derived from surface via oklab */
+  --skeleton-tone: color-mix(in oklab, var(--bg-surface) 82%, var(--text-primary) 18%);
+  --skeleton-highlight: color-mix(in oklab, var(--bg-surface) 66%, var(--text-primary) 34%);
 }
 
+html,
 body {
   margin: 0;
-  background-color: #111214;
-  color: #e5e7eb;
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  accent-color: var(--accent-blue);
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Browser UI theming */
+::selection {
+  background-color: var(--accent-blue-soft);
+  color: var(--text-primary);
+}
+
+* {
+  scrollbar-color: #3c4352 #16191e;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-blue-bright);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Modern Animated Select Picker (appearance: base-select + @starting-style)
+   ========================================================================== */
+.studio-select,
+.studio-select::picker(select) {
+  appearance: base-select;
+}
+
+.studio-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  background-color: var(--bg-control);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.studio-select:hover {
+  border-color: #525c70;
+  background-color: var(--bg-control-hover);
+}
+
+.studio-select:open {
+  border-color: var(--accent-blue-bright);
+  background-color: var(--bg-control-hover);
+}
+
+.studio-select::picker-icon {
+  color: var(--text-secondary);
+  font-size: 0.65rem;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.studio-select:open::picker-icon {
+  transform: rotate(180deg);
+}
+
+.studio-select::picker(select) {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 4px;
+  margin-top: 4px;
+  min-width: anchor-size(width);
+  box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.65);
+
+  transition:
+    display,
+    overlay,
+    opacity cubic-bezier(0.16, 1, 0.3, 1),
+    transform cubic-bezier(0.16, 1, 0.3, 1);
+  transition-duration: 200ms;
+  transition-behavior: allow-discrete;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+}
+
+.studio-select:open::picker(select) {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .studio-select:open::picker(select) {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.studio-select option {
+  padding: 0.4rem 0.65rem;
+  border-radius: 5px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.studio-select option:hover,
+.studio-select option:focus {
+  background-color: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.studio-select option:checked {
+  font-weight: 600;
+  background-color: var(--accent-blue-soft);
+  color: var(--accent-blue-bright);
+}
+
+/* ==========================================================================
+   alphaTab Dark Studio Cursor & Selection (ZERO CLASH)
+   - Bar cursor: subtle crisp white wash
+   - Beat cursor: Songsterr-style cobalt blue needle
+   - User drag/loop selection: warm gold band with amber hairline border
+   ========================================================================== */
+.at-wrap {
+  position: relative;
+}
+
+.at-cursor-bar {
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 3px;
+  transition: left 80ms linear, top 120ms ease-out;
+}
+
+.at-cursor-beat {
+  background-color: #60a5fa !important;
+  min-width: 4px !important;
+  border: none !important;
+  border-radius: 2px;
+  opacity: 0.95 !important;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.85) !important;
+}
+
+.at-highlight * {
+  fill: var(--accent-blue-bright) !important;
+  stroke: var(--accent-blue-bright) !important;
+}
+
+.at-selection div {
+  background: var(--selection-gold);
+  border-top: 1.5px solid var(--selection-gold-border);
+  border-bottom: 1.5px solid var(--selection-gold-border);
+}
+
+/* ==========================================================================
+   Skeleton & Smooth Motion
+   ========================================================================== */
+@keyframes skeleton-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-bar {
+  background-color: #222731;
+  background-image: linear-gradient(
+    110deg,
+    #222731 20%,
+    #384152 50%,
+    #222731 80%
+  );
+  background-size: 200% 100%;
+  border-radius: 4px;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes spin-smooth {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.studio-spinner {
+  animation: spin-smooth 0.85s linear infinite;
+}
+
+.fret-box-rect {
+  transform-box: fill-box;
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-select::picker(select),
+  .studio-select::picker-icon,
+  .at-cursor-bar,
+  .fret-box-rect {
+    transition: none !important;
+  }
 }

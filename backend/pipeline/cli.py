@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Callable
+
+from pipeline.cleanup import cleanup_notes
+from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, detect_tuning
+from pipeline.key import detect_key
+from pipeline.modes import split_lead_rhythm
+from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars, refine_tempo_and_offset
+from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
+from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
+
+TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
+    "standard": COMMON_TUNINGS[0],
+    "drop_d": COMMON_TUNINGS[1],
+    "eb": COMMON_TUNINGS[2],
+    "d": COMMON_TUNINGS[3],
+    "drop_c": COMMON_TUNINGS[4],
+}
+
+
+def build_score_from_notes(
+    raw_notes: list[RawNote],
+    *,
+    title: str,
+    bpm: float | None = None,
+    offset_sec: float | None = None,
+    tuning_preset: str = "auto",
+    capo: int = 0,
+    time_signature: tuple[int, int] = (4, 4),
+    fret_assigner: FretAssigner | None = None,
+) -> Score:
+    """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
+    if tuning_preset == "auto":
+        # Pre-clean noise/glitches before tuning detection so stray <50ms or sub-bass artifacts don't skew it
+        pre_cleaned = cleanup_notes(raw_notes, min_pitch=max(24, 36 + capo))
+        tuning_name, tuning = detect_tuning(pre_cleaned, capo=capo)
+    elif tuning_preset in TUNING_PRESETS:
+        tuning_name, tuning = TUNING_PRESETS[tuning_preset]
+    else:
+        raise ValueError(f"Unknown tuning preset: {tuning_preset}")
+
+    min_guitar_pitch = max(24, tuning[0] + capo)
+    cleaned = cleanup_notes(raw_notes, min_pitch=min_guitar_pitch)
+    if len(cleaned) < 5:
+        raise ValueError(
+            "No guitar detected (too few valid guitar notes after cleanup)."
+        )
+
+    if bpm is not None:
+        detected_bpm = float(bpm)
+        grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
+    else:
+        rough_bpm = estimate_bpm(cleaned)
+        detected_bpm, auto_offset = refine_tempo_and_offset(cleaned, rough_bpm)
+        grid_offset = float(offset_sec) if offset_sec is not None else auto_offset
+    lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
+
+    lead_bars = quantize_to_bars(
+        lead_raw, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature, is_lead=True
+    )
+    total_bars = len(lead_bars)
+
+    assigner = fret_assigner or DpFretAssigner()
+    lead_bars = assigner.assign(lead_bars, tuning, capo=capo)
+
+    tracks = [Track(name="Lead", instrument=29, bars=lead_bars)]
+    if rhythm_raw:
+        rhythm_bars = quantize_to_bars(
+            rhythm_raw,
+            bpm=detected_bpm,
+            offset_sec=grid_offset,
+            time_signature=time_signature,
+            total_bars=total_bars,
+        )
+        rhythm_bars = assigner.assign(rhythm_bars, tuning, capo=capo)
+        # Ensure Lead matches total_bars if Rhythm ran longer
+        if len(rhythm_bars) > len(lead_bars):
+            lead_bars = quantize_to_bars(
+                lead_raw,
+                bpm=detected_bpm,
+                offset_sec=grid_offset,
+                time_signature=time_signature,
+                total_bars=len(rhythm_bars),
+                is_lead=True,
+            )
+            lead_bars = assigner.assign(lead_bars, tuning, capo=capo)
+            tracks[0] = Track(name="Lead", instrument=29, bars=lead_bars)
+            total_bars = len(rhythm_bars)
+        tracks.append(Track(name="Rhythm", instrument=30, bars=rhythm_bars))
+
+    key_info = detect_key(cleaned)
+    phrases = extract_phrases(lead_bars)
+    bar_sec = (60.0 / detected_bpm) * time_signature[0] * (4.0 / max(1, time_signature[1]))
+    sync_points = [SyncPoint(bar=i, timeSec=round(i * bar_sec, 4)) for i in range(total_bars)]
+
+    return Score(
+        version=1,
+        title=title,
+        tuning=tuning,
+        tuningName=tuning_name,
+        capo=capo,
+        key=key_info,
+        tempo=TempoInfo(bpm=detected_bpm, offsetSec=round(grid_offset, 4)),
+        timeSignature=time_signature,
+        syncPoints=sync_points,
+        phrases=phrases,
+        tracks=tracks,
+    )
+
+
+def transcribe_file_to_score(
+    audio_path: Path,
+    *,
+    title: str | None = None,
+    bpm: float | None = None,
+    tuning_preset: str = "auto",
+    capo: int = 0,
+    backend: TranscriberBackend = "auto",
+    transcriber: Callable[[Path], list[RawNote]] | None = None,
+) -> Score:
+    if transcriber is not None:
+        raw_notes = transcriber(audio_path)
+        resolved_bpm = bpm
+        return build_score_from_notes(
+            raw_notes,
+            title=title or audio_path.stem,
+            bpm=resolved_bpm,
+            tuning_preset=tuning_preset,
+            capo=capo,
+        )
+
+    raw_notes = transcribe_audio(audio_path, backend=backend)
+    if bpm is not None:
+        resolved_bpm = bpm
+        resolved_offset = None
+    else:
+        rough_bpm = estimate_audio_tempo(audio_path)
+        if rough_bpm is not None:
+            pre_cleaned = cleanup_notes(raw_notes)
+            resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
+        else:
+            resolved_bpm = None
+            resolved_offset = None
+    return build_score_from_notes(
+        raw_notes,
+        title=title or audio_path.stem,
+        bpm=resolved_bpm,
+        offset_sec=resolved_offset,
+        tuning_preset=tuning_preset,
+        capo=capo,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Transcribe clean guitar audio to Score JSON")
+    parser.add_argument("audio", type=Path, help="Path to clean guitar audio or video file")
+    parser.add_argument("-o", "--out", type=Path, default=None, help="Output Score JSON path")
+    parser.add_argument("--title", type=str, default=None, help="Song title")
+    parser.add_argument("--bpm", type=float, default=None, help="Override BPM")
+    parser.add_argument(
+        "--tuning",
+        choices=["auto", *TUNING_PRESETS.keys()],
+        default="auto",
+        help="Guitar tuning preset (default: auto)",
+    )
+    parser.add_argument("--capo", type=int, default=0, help="Capo fret (0-12)")
+    parser.add_argument(
+        "--model",
+        choices=["auto", "guitar_fl", "guitar_gaps", "basic_pitch"],
+        default="auto",
+        help="Transcription model backend (default: auto -> GPU guitar_fl if installed)",
+    )
+    args = parser.parse_args()
+
+    score = transcribe_file_to_score(
+        args.audio,
+        title=args.title,
+        bpm=args.bpm,
+        tuning_preset=args.tuning,
+        capo=args.capo,
+        backend=args.model,
+    )
+
+    out_path = args.out or args.audio.with_suffix(".score.json")
+    out_path.write_text(score.model_dump_json(by_alias=True, indent=2, exclude_none=True), encoding="utf-8")
+
+    lead_notes = sum(len(b.notes) for bar in score.tracks[0].bars for b in bar.beats)
+    rhythm_notes = (
+        sum(len(b.notes) for bar in score.tracks[1].bars for b in bar.beats)
+        if len(score.tracks) > 1
+        else 0
+    )
+    key_str = f"{score.key.tonic} {score.key.scale}" if score.key else "Unknown"
+    print(f"Wrote {out_path}")
+    print(
+        f"Title: {score.title} | BPM: {score.tempo.bpm} | Tuning: {score.tuning_name} | "
+        f"Key: {key_str} | Lead notes: {lead_notes} | Rhythm notes: {rhythm_notes}"
+    )
+
+
+if __name__ == "__main__":
+    main()

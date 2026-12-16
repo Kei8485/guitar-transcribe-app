@@ -37,6 +37,7 @@ outputs/
 *.midi
 *.gp
 *.gp5
+*.score.json
 
 # AI model weights & checkpoints
 models/

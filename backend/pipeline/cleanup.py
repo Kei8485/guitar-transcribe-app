@@ -77,11 +77,54 @@ def cleanup_notes(
 
     no_ghosts = [n for n, k in zip(merged, keep, strict=True) if k]
 
+    # Step 3b: Collapse rapid ±1 semitone vibrato oscillations (4+ alternating notes, e.g. A-B-A-B)
+    no_ghosts.sort(key=lambda n: (n.start_sec, n.pitch))
+    collapsed: list[RawNote] = []
+    idx = 0
+    while idx < len(no_ghosts):
+        start_n = no_ghosts[idx]
+        # Only try collapsing if this note is relatively short
+        if start_n.duration_sec <= 0.28:
+            run = [start_n]
+            j = idx + 1
+            while j < len(no_ghosts):
+                nxt = no_ghosts[j]
+                gap = nxt.start_sec - run[-1].end_sec
+                if (
+                    gap <= 0.06
+                    and nxt.duration_sec <= 0.28
+                    and abs(nxt.pitch - start_n.pitch) <= 1
+                    and nxt.pitch != run[-1].pitch
+                ):
+                    run.append(nxt)
+                    j += 1
+                else:
+                    break
+            pitches_in_run = {r.pitch for r in run}
+            if len(run) >= 4 and len(pitches_in_run) == 2:
+                # Pick the pitch with greater total duration (tie-break: initial pitch)
+                dur_by_pitch: dict[int, float] = {}
+                for r in run:
+                    dur_by_pitch[r.pitch] = dur_by_pitch.get(r.pitch, 0.0) + r.duration_sec
+                main_pitch = max(dur_by_pitch, key=lambda p: (dur_by_pitch[p], p == start_n.pitch))
+                collapsed.append(
+                    RawNote(
+                        pitch=main_pitch,
+                        start_sec=run[0].start_sec,
+                        end_sec=max(r.end_sec for r in run),
+                        confidence=max(r.confidence for r in run),
+                    )
+                )
+                idx = j
+                continue
+        collapsed.append(start_n)
+        idx += 1
+
     # Step 4: Cap polyphony at 6 simultaneous notes (keep highest confidence)
-    no_ghosts.sort(key=lambda n: (n.start_sec, -n.confidence))
+    collapsed.sort(key=lambda n: (n.start_sec, -n.confidence))
     active: list[RawNote] = []
     result: list[RawNote] = []
-    for note in no_ghosts:
+    for note in collapsed:
         active = [a for a in active if a.end_sec > note.start_sec + 0.015]
         if len(active) < max_polyphony:
             active.append(note)

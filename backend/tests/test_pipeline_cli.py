@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pipeline.cli import transcribe_file_to_score
+from pipeline.cli import build_score_from_notes, transcribe_file_to_score
 from pipeline.score import RawNote, Score
 
 
@@ -34,3 +34,25 @@ def test_end_to_end_pipeline_with_mock_transcriber(tmp_path: Path):
     assert reloaded.tracks[1].name == "Rhythm"
     assert reloaded.key is not None and reloaded.key.tonic == "A"
     assert len(reloaded.sync_points) == len(reloaded.tracks[0].bars)
+
+
+def test_build_score_6_8_sync_points_and_tuning_ignores_short_glitches():
+    notes = [
+        # Short <50ms sub-E2 glitch that should be cleaned before tuning detection
+        RawNote(pitch=36, start_sec=0.0, end_sec=0.02, confidence=0.9),
+        RawNote(pitch=57, start_sec=0.2, end_sec=0.5, confidence=0.9),
+        RawNote(pitch=60, start_sec=0.5, end_sec=0.8, confidence=0.9),
+        RawNote(pitch=62, start_sec=0.8, end_sec=1.1, confidence=0.9),
+        RawNote(pitch=64, start_sec=1.1, end_sec=1.4, confidence=0.9),
+        RawNote(pitch=67, start_sec=1.6, end_sec=2.0, confidence=0.9),
+    ]
+    score = build_score_from_notes(
+        notes,
+        title="six-eight",
+        bpm=120.0,
+        time_signature=(6, 8),
+    )
+    assert score.tuning == [40, 45, 50, 55, 59, 64]
+    assert len(score.sync_points) >= 2
+    # In 6/8 at 120 BPM, 1 bar = 6 eighth notes = 3 quarter notes = 1.5 sec
+    assert score.sync_points[1].time_sec == 1.5

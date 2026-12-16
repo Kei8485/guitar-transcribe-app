@@ -36,3 +36,43 @@ def test_dp_fret_assigner_preserves_pitches_and_bounds():
                 out_pitches.append(n.pitch)
 
     assert out_pitches == pitches
+
+
+def test_dp_fret_assigner_handles_high_frets_23_24():
+    standard = [40, 45, 50, 55, 59, 64]
+    notes = [
+        RawNote(pitch=87, start_sec=0.0, end_sec=0.25, confidence=0.9),  # e23
+        RawNote(pitch=88, start_sec=0.25, end_sec=0.5, confidence=0.9),  # e24
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0)
+    assigned = DpFretAssigner().assign(bars, standard, capo=0)
+    frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert frets == [23, 24]
+
+
+def test_dp_fret_assigner_handles_same_string_chord_collision():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Both 40 (E2) and 41 (F2) can ONLY be played on string 6
+    notes = [
+        RawNote(pitch=40, start_sec=0.0, end_sec=0.4, confidence=0.95),
+        RawNote(pitch=41, start_sec=0.0, end_sec=0.4, confidence=0.60),
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0)
+    assigned = DpFretAssigner().assign(bars, standard, capo=0)
+    kept = [n.pitch for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert kept == [40]
+
+
+def test_dp_fret_assigner_avoids_open_string_teleport_in_high_position():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Lick in 12-17 box: A4(69) -> E5(76) -> G4(67) -> A4(69)
+    # Without fix, E5(76) and G4(67) could teleport to open strings (1, 0) / (3, 0)
+    pitches = [69, 76, 67, 69]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0)
+    assigned = DpFretAssigner().assign(bars, standard, capo=0)
+    frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert all(f >= 10 for f in frets), f"Expected all frets >= 10 (no open-string teleport), got {frets}"

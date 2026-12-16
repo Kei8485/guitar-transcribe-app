@@ -43,3 +43,18 @@ def test_cleanup_caps_polyphony_at_six():
     assert len(out) == 6
     # Highest-confidence 6 notes kept (pitches 43..48)
     assert [n.pitch for n in out] == [43, 44, 45, 46, 47, 48]
+
+
+def test_cleanup_collapses_vibrato_semitone_oscillations():
+    notes = [
+        RawNote(pitch=74, start_sec=1.00, end_sec=1.18, confidence=0.8),
+        RawNote(pitch=75, start_sec=1.18, end_sec=1.30, confidence=0.7),
+        RawNote(pitch=74, start_sec=1.30, end_sec=1.48, confidence=0.82),
+        RawNote(pitch=75, start_sec=1.48, end_sec=1.60, confidence=0.68),
+        RawNote(pitch=74, start_sec=1.60, end_sec=1.78, confidence=0.75),
+    ]
+    out = cleanup_notes(notes)
+    assert len(out) == 1
+    assert out[0].pitch == 74
+    assert out[0].start_sec == 1.00
+    assert out[0].end_sec == 1.78

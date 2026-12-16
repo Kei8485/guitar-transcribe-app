@@ -10,7 +10,7 @@ from pipeline.key import detect_key
 from pipeline.modes import split_lead_rhythm
 from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
-from pipeline.transcribe import transcribe_audio
+from pipeline.transcribe import estimate_audio_tempo, transcribe_audio
 
 TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
     "standard": COMMON_TUNINGS[0],
@@ -26,6 +26,7 @@ def build_score_from_notes(
     *,
     title: str,
     bpm: float | None = None,
+    offset_sec: float | None = None,
     tuning_preset: str = "auto",
     capo: int = 0,
     time_signature: tuple[int, int] = (4, 4),
@@ -33,7 +34,9 @@ def build_score_from_notes(
 ) -> Score:
     """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
     if tuning_preset == "auto":
-        tuning_name, tuning = detect_tuning(raw_notes, capo=capo)
+        # Pre-clean noise/glitches before tuning detection so stray <50ms or sub-bass artifacts don't skew it
+        pre_cleaned = cleanup_notes(raw_notes, min_pitch=max(24, 36 + capo))
+        tuning_name, tuning = detect_tuning(pre_cleaned, capo=capo)
     elif tuning_preset in TUNING_PRESETS:
         tuning_name, tuning = TUNING_PRESETS[tuning_preset]
     else:
@@ -47,10 +50,11 @@ def build_score_from_notes(
         )
 
     detected_bpm = float(bpm) if bpm is not None else estimate_bpm(cleaned)
+    grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
     lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
 
     lead_bars = quantize_to_bars(
-        lead_raw, bpm=detected_bpm, time_signature=time_signature
+        lead_raw, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
     )
     total_bars = len(lead_bars)
 
@@ -62,6 +66,7 @@ def build_score_from_notes(
         rhythm_bars = quantize_to_bars(
             rhythm_raw,
             bpm=detected_bpm,
+            offset_sec=grid_offset,
             time_signature=time_signature,
             total_bars=total_bars,
         )
@@ -71,6 +76,7 @@ def build_score_from_notes(
             lead_bars = quantize_to_bars(
                 lead_raw,
                 bpm=detected_bpm,
+                offset_sec=grid_offset,
                 time_signature=time_signature,
                 total_bars=len(rhythm_bars),
             )
@@ -81,7 +87,7 @@ def build_score_from_notes(
 
     key_info = detect_key(cleaned)
     phrases = extract_phrases(lead_bars)
-    bar_sec = (60.0 / detected_bpm) * time_signature[0]
+    bar_sec = (60.0 / detected_bpm) * time_signature[0] * (4.0 / max(1, time_signature[1]))
     sync_points = [SyncPoint(bar=i, timeSec=round(i * bar_sec, 4)) for i in range(total_bars)]
 
     return Score(
@@ -91,7 +97,7 @@ def build_score_from_notes(
         tuningName=tuning_name,
         capo=capo,
         key=key_info,
-        tempo=TempoInfo(bpm=detected_bpm, offsetSec=0.0),
+        tempo=TempoInfo(bpm=detected_bpm, offsetSec=round(grid_offset, 4)),
         timeSignature=time_signature,
         syncPoints=sync_points,
         phrases=phrases,
@@ -109,10 +115,13 @@ def transcribe_file_to_score(
     transcriber: Callable[[Path], list[RawNote]] = transcribe_audio,
 ) -> Score:
     raw_notes = transcriber(audio_path)
+    resolved_bpm = bpm
+    if resolved_bpm is None and transcriber is transcribe_audio:
+        resolved_bpm = estimate_audio_tempo(audio_path)
     return build_score_from_notes(
         raw_notes,
         title=title or audio_path.stem,
-        bpm=bpm,
+        bpm=resolved_bpm,
         tuning_preset=tuning_preset,
         capo=capo,
     )

@@ -1,7 +1,9 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, FolderOpen, RotateCcw } from 'lucide-react';
+import { DEMO_SCORE } from '../data/demoScore';
 import { getNeckRangeSummary, SCALE_LABELS } from '../lib/music';
 import { usePlayerStore } from '../store/playerStore';
-import type { ScaleType, TrackViewMode } from '../types/score';
+import type { ScaleType, Score, TrackViewMode } from '../types/score';
 
 type PlayerHeaderProps = {
   onSelectPhrase: (phraseIndex: number) => void;
@@ -18,7 +20,40 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
     activePhraseIndex,
     scaleOverride,
     setScaleOverride,
+    loadScore,
+    resetDemoScore,
   } = usePlayerStore();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const hasRhythmTrack = score.tracks.some((t) => t.name === 'Rhythm');
+  const isCustomScore = score !== DEMO_SCORE;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<Score>;
+      if (
+        parsed?.version !== 1 ||
+        !Array.isArray(parsed.tuning) ||
+        parsed.tuning.length !== 6 ||
+        !Array.isArray(parsed.tracks) ||
+        parsed.tracks.length === 0 ||
+        !parsed.tempo?.bpm
+      ) {
+        setLoadError('Invalid .score.json file');
+        return;
+      }
+      setLoadError(null);
+      loadScore(parsed as Score);
+    } catch {
+      setLoadError('Could not parse JSON');
+    }
+  };
 
   const activeTrack =
     score.tracks.find((t) => t.name.toLowerCase() === (trackView === 'rhythm' ? 'rhythm' : 'lead')) ??
@@ -56,15 +91,20 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
         <div className="flex items-center bg-[#121417] border border-[#2b303a] rounded-lg p-1 gap-0.5 select-none">
           {trackButtons.map((btn) => {
             const active = trackView === btn.id;
+            const disabled = !hasRhythmTrack && (btn.id === 'rhythm' || btn.id === 'both');
             return (
               <button
                 key={btn.id}
                 type="button"
+                disabled={disabled}
                 onClick={() => setTrackView(btn.id)}
-                className={`px-3 py-1 text-xs font-medium rounded-md flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
-                  active
-                    ? 'bg-[#252b36] text-[#f3f4f6] border border-[#475569]/70 shadow-sm'
-                    : 'text-[#94a3b8] hover:text-[#f3f4f6] hover:bg-[#1c2028] border border-transparent'
+                title={disabled ? 'No Rhythm track in this score' : undefined}
+                className={`px-3 py-1 text-xs font-medium rounded-md flex items-center gap-1.5 transition-all duration-150 ${
+                  disabled
+                    ? 'text-[#475569] opacity-45 cursor-not-allowed border border-transparent'
+                    : active
+                      ? 'bg-[#252b36] text-[#f3f4f6] border border-[#475569]/70 shadow-sm cursor-pointer'
+                      : 'text-[#94a3b8] hover:text-[#f3f4f6] hover:bg-[#1c2028] border border-transparent cursor-pointer'
                 }`}
               >
                 {btn.id === 'lead' && (
@@ -101,32 +141,67 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
           })}
         </div>
 
-        {/* Phrase Navigator */}
-        {phraseCount > 0 && (
-          <div className="flex items-center gap-1.5 text-xs select-none">
+        {/* Right controls: Load JSON + Phrase Navigator */}
+        <div className="flex items-center gap-2.5 text-xs select-none shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          {loadError && (
+            <span className="text-[#f87171] font-medium">{loadError}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#e2e8f0] hover:bg-[#2a303a] hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Preview a local .score.json file"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[#60a5fa]" />
+            <span>Load JSON</span>
+          </button>
+          {isCustomScore && (
             <button
               type="button"
-              disabled={activePhraseIndex <= 0}
-              onClick={() => onSelectPhrase(Math.max(0, activePhraseIndex - 1))}
-              className="p-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#f3f4f6] hover:bg-[#2a303a] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-              title="Previous phrase"
+              onClick={() => {
+                setLoadError(null);
+                resetDemoScore();
+              }}
+              className="p-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#cbd5e1] hover:bg-[#2a303a] hover:text-white transition-colors cursor-pointer"
+              title="Reset to built-in demo"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            <span className="font-mono tabular-nums text-[#f3f4f6] font-medium px-2">
-              Phrase {activePhraseIndex + 1}/{phraseCount}
-            </span>
-            <button
-              type="button"
-              disabled={activePhraseIndex >= phraseCount - 1}
-              onClick={() => onSelectPhrase(Math.min(phraseCount - 1, activePhraseIndex + 1))}
-              className="p-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#f3f4f6] hover:bg-[#2a303a] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-              title="Next phrase"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+          )}
+
+          {phraseCount > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={activePhraseIndex <= 0}
+                onClick={() => onSelectPhrase(Math.max(0, activePhraseIndex - 1))}
+                className="p-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#f3f4f6] hover:bg-[#2a303a] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                title="Previous phrase"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono tabular-nums text-[#f3f4f6] font-medium px-2">
+                Phrase {activePhraseIndex + 1}/{phraseCount}
+              </span>
+              <button
+                type="button"
+                disabled={activePhraseIndex >= phraseCount - 1}
+                onClick={() => onSelectPhrase(Math.min(phraseCount - 1, activePhraseIndex + 1))}
+                className="p-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-[#f3f4f6] hover:bg-[#2a303a] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                title="Next phrase"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Compact info strip */}

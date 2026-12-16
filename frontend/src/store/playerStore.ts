@@ -71,6 +71,8 @@ type PlayerState = {
   setCountInEnabled: (enabled: boolean) => void;
   setCountInBeat: (beat: number | null) => void;
   setCurrentBeatInBar: (beat: number) => void;
+  loadScore: (score: Score) => void;
+  resetDemoScore: () => void;
 };
 
 export const usePlayerStore = create<PlayerState>((set) => ({
@@ -147,4 +149,39 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setCountInEnabled: (countInEnabled) => set({ countInEnabled }),
   setCountInBeat: (countInBeat) => set({ countInBeat }),
   setCurrentBeatInBar: (currentBeatInBar) => set({ currentBeatInBar }),
+  loadScore: (score) =>
+    set((state) => {
+      const hasRhythm = score.tracks.some((t) => t.name === 'Rhythm');
+      return {
+        score,
+        trackView: hasRhythm ? state.trackView : 'lead',
+        fretboardTrack: hasRhythm ? state.fretboardTrack : 'lead',
+        isPlaying: false,
+        currentTimeMs: 0,
+        durationMs: 0,
+        currentBarIndex: 0,
+        activePhraseIndex: 0,
+        activeNotes: [],
+        nextNotes: [],
+        selectedNotes: [],
+        scaleOverride: null,
+        hasCustomLoopRange: false,
+        isLooping: false,
+      };
+    }),
+  resetDemoScore: () =>
+    set({
+      score: DEMO_SCORE,
+      isPlaying: false,
+      currentTimeMs: 0,
+      durationMs: 0,
+      currentBarIndex: 0,
+      activePhraseIndex: 0,
+      activeNotes: [],
+      nextNotes: [],
+      selectedNotes: [],
+      scaleOverride: null,
+      hasCustomLoopRange: false,
+      isLooping: false,
+    }),
 }));

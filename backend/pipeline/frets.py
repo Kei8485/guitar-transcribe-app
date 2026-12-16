@@ -65,7 +65,7 @@ def _candidate_positions(
 
 
 def _chord_candidates(
-    pitches: list[int], tuning: list[int], capo: int = 0, max_fret: int = 22
+    pitches: list[int], tuning: list[int], capo: int = 0, max_fret: int = 24
 ) -> list[tuple[tuple[int, int], ...]]:
     """Return playable string-distinct chord fingerings for a simultaneous set of pitches."""
     per_note = [_candidate_positions(p, tuning, capo, max_fret=max_fret) for p in pitches]
@@ -113,10 +113,9 @@ def _local_cost(combo: tuple[tuple[int, int], ...]) -> float:
     fretted = [f for f in frets if f > 0]
     span = (max(fretted) - min(fretted)) if len(fretted) >= 2 else 0
     avg_fret = (sum(fretted) / len(fretted)) if fretted else 0.0
-    open_bonus = -0.35 * sum(1 for f in frets if f == 0)
-    # Slight preference against extreme frets > 15 when lower options exist
-    high_fret_pen = sum(max(0, f - 15) * 0.4 for f in fretted)
-    return span * 1.4 + avg_fret * 0.18 + high_fret_pen + open_bonus
+    # Very gentle preference against extreme frets > 19 when lower options exist
+    high_fret_pen = sum(max(0, f - 19) * 0.35 for f in fretted)
+    return span * 1.5 + avg_fret * 0.06 + high_fret_pen
 
 
 class DpFretAssigner:
@@ -133,16 +132,25 @@ class DpFretAssigner:
                 pitches = [n.pitch for n in beat.notes]
                 opts = _chord_candidates(pitches, tuning, capo)
                 if not opts:
-                    # Drop unplayable notes outside tuning/fret bounds rather than failing
-                    playable_notes: list[Note] = []
-                    for note in beat.notes:
-                        if _candidate_positions(note.pitch, tuning, capo):
-                            playable_notes.append(note)
-                    beat.notes = playable_notes
+                    # Drop unplayable notes or same-string collisions (keep highest confidence)
+                    playable_notes = [
+                        n for n in sorted(beat.notes, key=lambda x: -x.confidence)
+                        if _candidate_positions(n.pitch, tuning, capo)
+                    ]
+                    chosen_notes: list[Note] = []
+                    for note in playable_notes:
+                        trial = [*chosen_notes, note]
+                        if _chord_candidates([n.pitch for n in trial], tuning, capo):
+                            chosen_notes = trial
+                    beat.notes = chosen_notes
                     if not beat.notes:
                         beat.rest = True
                         continue
                     opts = _chord_candidates([n.pitch for n in beat.notes], tuning, capo)
+                    if not opts:
+                        beat.rest = True
+                        beat.notes = []
+                        continue
                 beat_refs.append((b_idx, bt_idx, beat.notes))
                 beat_options.append(opts)
 
@@ -166,9 +174,26 @@ class DpFretAssigner:
                 best_p = 0
                 for p_idx, p in enumerate(prev_opts):
                     p_center = _fingering_center(p)
-                    # Open strings don't force a big hand shift
-                    shift = 0.0 if (c_center == 0.0 or p_center == 0.0) else abs(c_center - p_center)
-                    val = dp_costs[t - 1][p_idx] + shift * 1.15 + loc
+                    # Open strings are natural in low positions (<= 5) but penalize high-fret -> open teleports
+                    if c_center == 0.0 and p_center == 0.0:
+                        shift = 0.0
+                    elif c_center == 0.0:
+                        shift = p_center * 0.35 if p_center <= 5.0 else p_center * 0.75
+                    elif p_center == 0.0:
+                        shift = c_center * 0.35 if c_center <= 5.0 else c_center * 0.75
+                    else:
+                        dist = abs(c_center - p_center)
+                        # Staying inside a 4-fret box is cheap; jumping outside >3 frets is expensive
+                        shift = dist * 0.45 if dist <= 3.0 else 1.35 + (dist - 3.0) * 2.2
+
+                    # Discourage big horizontal leaps (>2 frets) on the SAME string when another string works
+                    same_string_leap = 0.0
+                    if len(c) == 1 and len(p) == 1 and c[0][0] == p[0][0]:
+                        fret_jump = abs(c[0][1] - p[0][1])
+                        if fret_jump >= 3 and c[0][1] > 0 and p[0][1] > 0:
+                            same_string_leap = fret_jump * 0.85
+
+                    val = dp_costs[t - 1][p_idx] + shift + same_string_leap + loc
                     if val < best_val:
                         best_val = val
                         best_p = p_idx

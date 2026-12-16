@@ -16,6 +16,15 @@ type TabSheetProps = {
   apiHandleRef: React.RefObject<TabSheetHandle | null>;
 };
 
+function samePlaybackRange(
+  a: alphaTab.synth.PlaybackRange | null | undefined,
+  b: alphaTab.synth.PlaybackRange | null | undefined
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.startTick === b.startTick && a.endTick === b.endTick;
+}
+
 function mapAlphaTabBeatNotes(beat: alphaTab.model.Beat | null | undefined): FretNoteMarker[] {
   if (!beat || !beat.notes) return [];
   const trackName = beat.voice?.bar?.staff?.track?.name ?? '';
@@ -120,6 +129,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
   const primaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const secondaryApiRef = useRef<alphaTab.AlphaTabApi | null>(null);
+  const isSyncingRangeRef = useRef<boolean>(false);
   const lastFiredBeatRef = useRef<number>(-1);
   const lastRawTickRef = useRef<number>(0);
   const lastSyncWallMsRef = useRef<number>(0);
@@ -234,11 +244,23 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       setSelectedNotes([{ string: 7 - note.string, fret: note.fret }]);
     });
 
+    api.scoreLoaded.on((loadedScore) => {
+      // Ensure every track loaded into primaryApi (both Lead & Rhythm in Split mode) is audible
+      if (loadedScore?.tracks?.length) {
+        api.changeTrackMute(loadedScore.tracks, false);
+      }
+    });
+
     api.playbackRangeChanged.on((e) => {
       setHasCustomLoopRange(Boolean(e.playbackRange));
+      if (isSyncingRangeRef.current) return;
       const sec = secondaryApiRef.current;
-      if (sec && sec.playbackRange !== e.playbackRange) {
-        sec.playbackRange = e.playbackRange;
+      if (sec && !samePlaybackRange(sec.playbackRange, e.playbackRange)) {
+        isSyncingRangeRef.current = true;
+        sec.playbackRange = e.playbackRange
+          ? { startTick: e.playbackRange.startTick, endTick: e.playbackRange.endTick }
+          : null;
+        isSyncingRangeRef.current = false;
       }
     });
 
@@ -331,9 +353,14 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
     api.playbackRangeChanged.on((e) => {
       setHasCustomLoopRange(Boolean(e.playbackRange));
+      if (isSyncingRangeRef.current) return;
       const pri = primaryApiRef.current;
-      if (pri && pri.playbackRange !== e.playbackRange) {
-        pri.playbackRange = e.playbackRange;
+      if (pri && !samePlaybackRange(pri.playbackRange, e.playbackRange)) {
+        isSyncingRangeRef.current = true;
+        pri.playbackRange = e.playbackRange
+          ? { startTick: e.playbackRange.startTick, endTick: e.playbackRange.endTick }
+          : null;
+        isSyncingRangeRef.current = false;
       }
     });
 

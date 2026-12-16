@@ -251,9 +251,7 @@ body {
   .studio-select::picker(select),
   .studio-select::picker-icon,
   .at-cursor-bar,
-  .fret-box-rect,
-  .studio-spinner {
+  .fret-box-rect {
     transition: none !important;
-    animation: none !important;
   }
 }

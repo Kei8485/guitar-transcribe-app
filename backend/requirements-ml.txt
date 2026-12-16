@@ -1,0 +1,7 @@
+# Heavy ML / GPU dependencies (installed in local backend/.venv; mocked in CI)
+-r requirements.txt
+basic-pitch[onnx]==0.4.0
+librosa>=0.10.2
+soundfile>=0.12.1
+numpy>=1.26.4,<2.0
+scipy>=1.13.0

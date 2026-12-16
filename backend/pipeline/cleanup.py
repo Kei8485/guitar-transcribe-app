@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+from pipeline.score import RawNote
+
+
+def cleanup_notes(
+    notes: list[RawNote],
+    *,
+    min_pitch: int = 36,
+    max_pitch: int = 88,
+    min_duration_sec: float = 0.05,
+    min_confidence: float = 0.28,
+    merge_gap_sec: float = 0.03,
+    overtone_overlap_ratio: float = 0.4,
+    max_polyphony: int = 6,
+) -> list[RawNote]:
+    """Clean raw transcribed MIDI notes for guitar playback & quantization.
+
+    Steps:
+    1. Filter to guitar pitch range, minimum duration, and confidence.
+    2. Merge same-pitch fragments separated by gaps shorter than `merge_gap_sec`.
+    3. Drop octave (+12) and octave+fifth (+19) harmonic ghosts when a louder
+       fundamental overlaps significantly.
+    4. Cap simultaneous notes at `max_polyphony` (6 strings), keeping loudest.
+    """
+    filtered = [
+        RawNote(
+            pitch=n.pitch,
+            start_sec=max(0.0, n.start_sec),
+            end_sec=max(n.start_sec, n.end_sec),
+            confidence=max(0.0, min(1.0, n.confidence)),
+        )
+        for n in notes
+        if min_pitch <= n.pitch <= max_pitch
+        and (n.end_sec - n.start_sec) >= min_duration_sec
+        and n.confidence >= min_confidence
+    ]
+    if not filtered:
+        return []
+
+    # Step 2: Merge fragmented same-pitch detections
+    filtered.sort(key=lambda n: (n.pitch, n.start_sec))
+    merged: list[RawNote] = []
+    for note in filtered:
+        if (
+            merged
+            and merged[-1].pitch == note.pitch
+            and (note.start_sec - merged[-1].end_sec) <= merge_gap_sec
+        ):
+            prev = merged[-1]
+            merged[-1] = replace(
+                prev,
+                end_sec=max(prev.end_sec, note.end_sec),
+                confidence=max(prev.confidence, note.confidence),
+            )
+        else:
+            merged.append(note)
+
+    # Step 3: Remove +12 (octave) and +19 (12th harmonic) ghosts
+    merged.sort(key=lambda n: (n.start_sec, -n.confidence))
+    keep = [True] * len(merged)
+    for i, upper in enumerate(merged):
+        upper_dur = max(1e-6, upper.duration_sec)
+        for j, fund in enumerate(merged):
+            if i == j or not keep[j]:
+                continue
+            if fund.pitch not in (upper.pitch - 12, upper.pitch - 19):
+                continue
+            overlap = min(upper.end_sec, fund.end_sec) - max(upper.start_sec, fund.start_sec)
+            if overlap <= 0:
+                continue
+            if (overlap / upper_dur) >= overtone_overlap_ratio and fund.confidence >= upper.confidence * 1.15:
+                keep[i] = False
+                break
+
+    no_ghosts = [n for n, k in zip(merged, keep, strict=True) if k]
+
+    # Step 4: Cap polyphony at 6 simultaneous notes (keep highest confidence)
+    no_ghosts.sort(key=lambda n: (n.start_sec, -n.confidence))
+    active: list[RawNote] = []
+    result: list[RawNote] = []
+    for note in no_ghosts:
+        active = [a for a in active if a.end_sec > note.start_sec + 0.015]
+        if len(active) < max_polyphony:
+            active.append(note)
+            result.append(note)
+        else:
+            weakest_idx = min(range(len(active)), key=lambda k: active[k].confidence)
+            if note.confidence > active[weakest_idx].confidence:
+                replaced = active[weakest_idx]
+                active[weakest_idx] = note
+                if replaced in result:
+                    result.remove(replaced)
+                result.append(note)
+
+    result.sort(key=lambda n: (n.start_sec, n.pitch))
+    return result

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+from itertools import product
+from typing import Protocol
+
+from pipeline.score import Bar, Note, RawNote
+
+COMMON_TUNINGS: list[tuple[str, list[int]]] = [
+    ("Standard (E A D G B E)", [40, 45, 50, 55, 59, 64]),
+    ("Drop D (D A D G B E)", [38, 45, 50, 55, 59, 64]),
+    ("Eb Standard (Eb Ab Db Gb Bb Eb)", [39, 44, 49, 54, 58, 63]),
+    ("D Standard (D G C F A D)", [38, 43, 48, 53, 57, 62]),
+    ("Drop C (C G C F A D)", [36, 43, 48, 53, 57, 62]),
+]
+
+
+class FretAssigner(Protocol):
+    def assign(self, bars: list[Bar], tuning: list[int], capo: int = 0) -> list[Bar]: ...
+
+
+def detect_tuning(notes: list[RawNote], capo: int = 0) -> tuple[str, list[int]]:
+    """Best-effort tuning detection based on lowest reliable pitch and open-string fit."""
+    if not notes:
+        return COMMON_TUNINGS[0]
+
+    reliable = [n for n in notes if n.confidence >= 0.35] or notes
+    min_pitch = min(n.pitch for n in reliable)
+
+    best_name, best_tuning = COMMON_TUNINGS[0]
+    best_score = float("-inf")
+
+    for name, tuning in COMMON_TUNINGS:
+        lowest_open = tuning[0] + capo
+        if min_pitch < lowest_open:
+            # Penalize tunings that cannot even play the lowest reliable note
+            score = -1000.0 - (lowest_open - min_pitch) * 20.0
+        else:
+            open_set = {p + capo for p in tuning}
+            open_hits = sum(1 for n in reliable if n.pitch in open_set)
+            # Slight preference for Standard E when tied (avoid false Drop D on standard songs)
+            standard_bias = 2.0 if name.startswith("Standard") else 0.0
+            score = open_hits * 1.5 + standard_bias - (40 - tuning[0]) * 0.25
+
+        if score > best_score:
+            best_score = score
+            best_name, best_tuning = name, tuning
+
+    return best_name, list(best_tuning)
+
+
+def _candidate_positions(
+    pitch: int, tuning: list[int], capo: int = 0, max_fret: int = 24
+) -> list[tuple[int, int]]:
+    """Return all valid (string 1..6, fret 0..24) pairs for `pitch`."""
+    candidates: list[tuple[int, int]] = []
+    for string_num in range(1, 7):
+        open_midi = tuning[6 - string_num] + capo
+        fret = pitch - open_midi
+        if 0 <= fret <= max_fret:
+            candidates.append((string_num, fret))
+    return candidates
+
+
+def _chord_candidates(
+    pitches: list[int], tuning: list[int], capo: int = 0, max_fret: int = 22
+) -> list[tuple[tuple[int, int], ...]]:
+    """Return playable string-distinct chord fingerings for a simultaneous set of pitches."""
+    per_note = [_candidate_positions(p, tuning, capo, max_fret=max_fret) for p in pitches]
+    if any(not c for c in per_note):
+        return []
+
+    if len(pitches) == 1:
+        return [((s, f),) for s, f in per_note[0]]
+
+    valid: list[tuple[tuple[int, int], ...]] = []
+    for combo in product(*per_note):
+        strings = [s for s, _ in combo]
+        if len(set(strings)) != len(strings):
+            continue
+        frets = [f for _, f in combo if f > 0]
+        if frets and (max(frets) - min(frets)) > 4:
+            continue
+        valid.append(combo)
+
+    if valid:
+        # Cap combinations for speed, keeping lowest-span options
+        valid.sort(key=lambda c: (max((f for _, f in c), default=0) - min((f for _, f in c if f > 0), default=0)))
+        return valid[:24]
+
+    # Relaxed fallback if strict 4-fret span fails (e.g. wide chord or noisy overlap)
+    relaxed: list[tuple[tuple[int, int], ...]] = []
+    for combo in product(*per_note):
+        strings = [s for s, _ in combo]
+        if len(set(strings)) == len(strings):
+            relaxed.append(combo)
+            if len(relaxed) >= 16:
+                break
+    return relaxed
+
+
+def _fingering_center(combo: tuple[tuple[int, int], ...]) -> float:
+    fretted = [f for _, f in combo if f > 0]
+    if not fretted:
+        return 0.0
+    return sum(fretted) / len(fretted)
+
+
+def _local_cost(combo: tuple[tuple[int, int], ...]) -> float:
+    frets = [f for _, f in combo]
+    fretted = [f for f in frets if f > 0]
+    span = (max(fretted) - min(fretted)) if len(fretted) >= 2 else 0
+    avg_fret = (sum(fretted) / len(fretted)) if fretted else 0.0
+    open_bonus = -0.35 * sum(1 for f in frets if f == 0)
+    # Slight preference against extreme frets > 15 when lower options exist
+    high_fret_pen = sum(max(0, f - 15) * 0.4 for f in fretted)
+    return span * 1.4 + avg_fret * 0.18 + high_fret_pen + open_bonus
+
+
+class DpFretAssigner:
+    """Viterbi / Dynamic Programming solver for ergonomic guitar string/fret assignment."""
+
+    def assign(self, bars: list[Bar], tuning: list[int], capo: int = 0) -> list[Bar]:
+        beat_refs: list[tuple[int, int, list[Note]]] = []
+        beat_options: list[list[tuple[tuple[int, int], ...]]] = []
+
+        for b_idx, bar in enumerate(bars):
+            for bt_idx, beat in enumerate(bar.beats):
+                if beat.rest or not beat.notes:
+                    continue
+                pitches = [n.pitch for n in beat.notes]
+                opts = _chord_candidates(pitches, tuning, capo)
+                if not opts:
+                    # Drop unplayable notes outside tuning/fret bounds rather than failing
+                    playable_notes: list[Note] = []
+                    for note in beat.notes:
+                        if _candidate_positions(note.pitch, tuning, capo):
+                            playable_notes.append(note)
+                    beat.notes = playable_notes
+                    if not beat.notes:
+                        beat.rest = True
+                        continue
+                    opts = _chord_candidates([n.pitch for n in beat.notes], tuning, capo)
+                beat_refs.append((b_idx, bt_idx, beat.notes))
+                beat_options.append(opts)
+
+        if not beat_refs:
+            return bars
+
+        # Forward DP pass
+        dp_costs: list[list[float]] = [[_local_cost(c) for c in beat_options[0]]]
+        backptr: list[list[int]] = [[-1] * len(beat_options[0])]
+
+        for t in range(1, len(beat_options)):
+            prev_opts = beat_options[t - 1]
+            curr_opts = beat_options[t]
+            cur_costs: list[float] = []
+            cur_prev: list[int] = []
+
+            for c_idx, c in enumerate(curr_opts):
+                c_center = _fingering_center(c)
+                loc = _local_cost(c)
+                best_val = float("inf")
+                best_p = 0
+                for p_idx, p in enumerate(prev_opts):
+                    p_center = _fingering_center(p)
+                    # Open strings don't force a big hand shift
+                    shift = 0.0 if (c_center == 0.0 or p_center == 0.0) else abs(c_center - p_center)
+                    val = dp_costs[t - 1][p_idx] + shift * 1.15 + loc
+                    if val < best_val:
+                        best_val = val
+                        best_p = p_idx
+                cur_costs.append(best_val)
+                cur_prev.append(best_p)
+
+            dp_costs.append(cur_costs)
+            backptr.append(cur_prev)
+
+        # Backtrack optimal path
+        chosen_indices = [0] * len(beat_options)
+        chosen_indices[-1] = min(range(len(dp_costs[-1])), key=lambda k: dp_costs[-1][k])
+        for t in range(len(beat_options) - 1, 0, -1):
+            chosen_indices[t - 1] = backptr[t][chosen_indices[t]]
+
+        # Apply assigned (string, fret) back onto Beat notes
+        note_counter = 1
+        for t, (b_idx, bt_idx, notes) in enumerate(beat_refs):
+            combo = beat_options[t][chosen_indices[t]]
+            assigned: list[Note] = []
+            for note, (s, f) in zip(notes, combo, strict=True):
+                assigned.append(
+                    Note(
+                        id=f"n-{note_counter}",
+                        string=s,
+                        fret=f,
+                        pitch=note.pitch,
+                        confidence=note.confidence,
+                    )
+                )
+                note_counter += 1
+            # Sort notes high->low string or low->high string consistently
+            assigned.sort(key=lambda x: x.string)
+            bars[b_idx].beats[bt_idx].notes = assigned
+
+        return bars

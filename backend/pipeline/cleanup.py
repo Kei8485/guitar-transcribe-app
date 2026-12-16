@@ -78,7 +78,7 @@ def cleanup_notes(
             if (
                 overlap > 0
                 and (overlap / upper_dur) >= overtone_overlap_ratio
-                and fund.confidence >= upper.confidence * 0.9
+                and fund.confidence >= upper.confidence * 1.25
             ) or is_pick_squeak:
                 keep[i] = False
                 break

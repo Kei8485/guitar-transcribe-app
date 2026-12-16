@@ -8,7 +8,7 @@ from pipeline.cleanup import cleanup_notes
 from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, detect_tuning
 from pipeline.key import detect_key
 from pipeline.modes import split_lead_rhythm
-from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars
+from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars, refine_tempo_and_offset
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
 from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
 
@@ -49,8 +49,13 @@ def build_score_from_notes(
             "No guitar detected (too few valid guitar notes after cleanup)."
         )
 
-    detected_bpm = float(bpm) if bpm is not None else estimate_bpm(cleaned)
-    grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
+    if bpm is not None:
+        detected_bpm = float(bpm)
+        grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
+    else:
+        rough_bpm = estimate_bpm(cleaned)
+        detected_bpm, auto_offset = refine_tempo_and_offset(cleaned, rough_bpm)
+        grid_offset = float(offset_sec) if offset_sec is not None else auto_offset
     lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
 
     lead_bars = quantize_to_bars(
@@ -118,13 +123,31 @@ def transcribe_file_to_score(
     if transcriber is not None:
         raw_notes = transcriber(audio_path)
         resolved_bpm = bpm
+        return build_score_from_notes(
+            raw_notes,
+            title=title or audio_path.stem,
+            bpm=resolved_bpm,
+            tuning_preset=tuning_preset,
+            capo=capo,
+        )
+
+    raw_notes = transcribe_audio(audio_path, backend=backend)
+    if bpm is not None:
+        resolved_bpm = bpm
+        resolved_offset = None
     else:
-        raw_notes = transcribe_audio(audio_path, backend=backend)
-        resolved_bpm = bpm if bpm is not None else estimate_audio_tempo(audio_path)
+        rough_bpm = estimate_audio_tempo(audio_path)
+        if rough_bpm is not None:
+            pre_cleaned = cleanup_notes(raw_notes)
+            resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
+        else:
+            resolved_bpm = None
+            resolved_offset = None
     return build_score_from_notes(
         raw_notes,
         title=title or audio_path.stem,
         bpm=resolved_bpm,
+        offset_sec=resolved_offset,
         tuning_preset=tuning_preset,
         capo=capo,
     )

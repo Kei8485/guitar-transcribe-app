@@ -59,7 +59,7 @@ def build_score_from_notes(
     lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
 
     lead_bars = quantize_to_bars(
-        lead_raw, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
+        lead_raw, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature, is_lead=True
     )
     total_bars = len(lead_bars)
 
@@ -84,6 +84,7 @@ def build_score_from_notes(
                 offset_sec=grid_offset,
                 time_signature=time_signature,
                 total_bars=len(rhythm_bars),
+                is_lead=True,
             )
             lead_bars = assigner.assign(lead_bars, tuning, capo=capo)
             tracks[0] = Track(name="Lead", instrument=29, bars=lead_bars)

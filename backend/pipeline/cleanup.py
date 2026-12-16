@@ -85,7 +85,31 @@ def cleanup_notes(
 
     no_ghosts = [n for n, k in zip(merged, keep, strict=True) if k]
 
-    # Step 3b: Collapse rapid ±1 semitone vibrato oscillations (4+ alternating notes, e.g. A-B-A-B)
+    # Step 3b: Drop simultaneous/near-simultaneous 1-semitone clash smears (slide-off / fret buzz)
+    no_ghosts.sort(key=lambda n: (n.start_sec, -n.confidence, -n.duration_sec))
+    clash_keep = [True] * len(no_ghosts)
+    for i, a in enumerate(no_ghosts):
+        if not clash_keep[i]:
+            continue
+        for j in range(i + 1, len(no_ghosts)):
+            if not clash_keep[j]:
+                continue
+            b = no_ghosts[j]
+            if b.start_sec - a.end_sec > 0.02:
+                break
+            overlap = min(a.end_sec, b.end_sec) - max(a.start_sec, b.start_sec)
+            if abs(a.pitch - b.pitch) == 1 and overlap > 0 and abs(a.start_sec - b.start_sec) >= 0.02:
+                # Keep the stronger / earlier-sustained note, drop the 1-semitone smear
+                score_a = a.confidence + min(0.3, a.duration_sec * 0.5)
+                score_b = b.confidence + min(0.3, b.duration_sec * 0.5)
+                if score_a >= score_b:
+                    clash_keep[j] = False
+                else:
+                    clash_keep[i] = False
+                    break
+    no_ghosts = [n for n, k in zip(no_ghosts, clash_keep, strict=True) if k]
+
+    # Step 3c: Collapse rapid ±1 semitone vibrato oscillations (4+ alternating notes, e.g. A-B-A-B)
     no_ghosts.sort(key=lambda n: (n.start_sec, n.pitch))
     collapsed: list[RawNote] = []
     idx = 0

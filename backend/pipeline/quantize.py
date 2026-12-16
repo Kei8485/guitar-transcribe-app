@@ -115,15 +115,19 @@ def refine_tempo_and_offset(
                 nearest = round(pos)
                 total_err += abs(pos - nearest)
             loss = (total_err / len(onsets)) + comfort_pen
-            if loss < best_loss:
+            if loss < best_loss - 1e-5:
                 best_loss = loss
                 best_bpm = bpm
                 best_anchor = anchor
 
-    # Step best_anchor back by 8th-note increments so offset_sec <= first onset (never clamps notes into a chord)
+    # Step best_anchor back by 8th-note increments so we never drop real opening notes
     eighth_sec = (60.0 / best_bpm) / 2.0
+    slot_sec = eighth_sec / 2.0
+    first_real = onsets[0]
+    if len(notes) >= 2 and notes[0].confidence < 0.78 and (notes[1].start_sec - notes[0].start_sec) > slot_sec * 1.2:
+        first_real = notes[1].start_sec
     best_offset = best_anchor
-    while best_offset - eighth_sec >= onsets[0] - eighth_sec * 0.45:
+    while best_offset - eighth_sec >= first_real - eighth_sec * 0.55:
         best_offset -= eighth_sec
 
     return round(best_bpm, 1), max(0.0, best_offset)
@@ -152,6 +156,72 @@ def _slots_per_bar(time_signature: tuple[int, int]) -> int:
     return max(4, round(num * (16 / max(1, den))))
 
 
+def _try_triplet_beat(
+    beat_notes: list[RawNote],
+    beat_start_sec: float,
+    quarter_sec: float,
+) -> list[Beat] | None:
+    """If notes in a quarter-note beat fit an 8th-note triplet (3) or 16th-note triplet (6) grid
+    strictly better than straight 16ths, emit tuplet=3 Beats; otherwise return None."""
+    if len(beat_notes) < 3:
+        return None
+
+    # Group into distinct onset clusters (>= 25ms apart)
+    ordered = sorted(beat_notes, key=lambda n: (n.start_sec, n.pitch))
+    groups: list[list[RawNote]] = []
+    for n in ordered:
+        if groups and (n.start_sec - groups[-1][0].start_sec) < 0.025:
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+
+    if len(groups) not in (3, 5, 6):
+        return None
+
+    sub_div = 3 if len(groups) == 3 else 6
+    dur_val: DurationVal = 8 if sub_div == 3 else 16
+    trip_step = quarter_sec / sub_div
+    sixteenth_step = quarter_sec / 4.0
+
+    onsets = [g[0].start_sec - beat_start_sec for g in groups]
+    trip_err = sum(abs(t / trip_step - round(t / trip_step)) for t in onsets) / len(onsets)
+    sixteenth_err = sum(abs(t / sixteenth_step - round(t / sixteenth_step)) for t in onsets) / len(onsets)
+
+    if trip_err >= 0.22 or trip_err * 1.15 >= sixteenth_err:
+        return None
+
+    # Map groups to triplet slots 0..sub_div-1
+    buckets: dict[int, list[RawNote]] = defaultdict(list)
+    for g in groups:
+        idx = max(0, min(sub_div - 1, round((g[0].start_sec - beat_start_sec) / trip_step)))
+        buckets[idx].extend(g)
+
+    if len(buckets) < 3:
+        return None
+
+    out: list[Beat] = []
+    for sub in range(sub_div):
+        if sub not in buckets:
+            out.append(Beat(duration=dur_val, tuplet=3, rest=True, notes=[]))
+        else:
+            by_pitch: dict[int, RawNote] = {}
+            for rn in buckets[sub]:
+                if rn.pitch not in by_pitch or rn.confidence > by_pitch[rn.pitch].confidence:
+                    by_pitch[rn.pitch] = rn
+            p_notes = [
+                Note(
+                    id=f"qt-{round(beat_start_sec, 3)}-{sub}-{i}",
+                    string=1,
+                    fret=0,
+                    pitch=rn.pitch,
+                    confidence=round(rn.confidence, 3),
+                )
+                for i, rn in enumerate(sorted(by_pitch.values(), key=lambda x: x.pitch)[:6])
+            ]
+            out.append(Beat(duration=dur_val, tuplet=3, notes=p_notes))
+    return out
+
+
 def quantize_to_bars(
     notes: list[RawNote],
     *,
@@ -159,10 +229,12 @@ def quantize_to_bars(
     offset_sec: float = 0.0,
     time_signature: tuple[int, int] = (4, 4),
     total_bars: int | None = None,
+    is_lead: bool = False,
 ) -> list[Bar]:
-    """Snap RawNotes onto a 16th-note bar/beat grid, filling rests cleanly."""
+    """Snap RawNotes onto a 16th-note (or triplet) bar/beat grid, filling rests cleanly."""
     slots_per_bar = _slots_per_bar(time_signature)
     slot_sec = (60.0 / max(20.0, bpm)) / 4.0  # duration of one 16th note
+    quarter_sec = slot_sec * 4.0
 
     if not notes:
         n_bars = max(1, total_bars or 1)
@@ -176,15 +248,60 @@ def quantize_to_bars(
             for _ in range(n_bars)
         ]
 
-    # Map each note onset to nearest 16th slot
+    # Never drop real opening notes; only drop an isolated quiet pre-attack > 1 slot before offset_sec
+    valid_notes = [n for n in notes if n.start_sec >= offset_sec - slot_sec * 1.2 or n.confidence >= 0.78]
+    if not valid_notes:
+        valid_notes = notes
+
+    # Pre-check quarter-note beats for triplets on Lead tracks
+    triplet_beats: dict[int, list[Beat]] = {}
+    triplet_covered_notes: set[int] = set()
+    if is_lead and slots_per_bar % 4 == 0:
+        max_time = max(n.start_sec for n in valid_notes)
+        total_quarters = max(1, math.ceil((max_time - offset_sec + slot_sec) / quarter_sec))
+        for q_idx in range(total_quarters):
+            b_start_sec = offset_sec + q_idx * quarter_sec
+            b_end_sec = b_start_sec + quarter_sec
+            in_beat = [
+                (ni, n)
+                for ni, n in enumerate(valid_notes)
+                if (b_start_sec - slot_sec * 0.35) <= n.start_sec < (b_end_sec - slot_sec * 0.35)
+            ]
+            t_beats = _try_triplet_beat([n for _, n in in_beat], b_start_sec, quarter_sec)
+            if t_beats is not None:
+                triplet_beats[q_idx * 4] = t_beats
+                for ni, _ in in_beat:
+                    triplet_covered_notes.add(ni)
+
+    # Map remaining notes onto 16th slots
     slot_buckets: dict[int, list[RawNote]] = defaultdict(list)
-    max_end_slot = 0
-    for n in notes:
+    max_end_slot = max((q + 4 for q in triplet_beats), default=0)
+    for ni, n in enumerate(valid_notes):
+        if ni in triplet_covered_notes:
+            continue
         rel_start = max(0.0, n.start_sec - offset_sec)
         slot_idx = round(rel_start / slot_sec)
         dur_slots = max(1, round(n.duration_sec / slot_sec))
         max_end_slot = max(max_end_slot, slot_idx + dur_slots)
         slot_buckets[slot_idx].append(n)
+
+    # On Lead tracks, don't collapse sequential fast notes (>=25ms apart) into a fake chord
+    if is_lead:
+        for s in sorted(list(slot_buckets.keys())):
+            bucket = sorted(slot_buckets[s], key=lambda x: (x.start_sec, -x.confidence))
+            if len(bucket) <= 1:
+                continue
+            head = bucket[0]
+            stay: list[RawNote] = [head]
+            for rn in bucket[1:]:
+                if (rn.start_sec - head.start_sec) >= 0.025 and (s + 1) not in slot_buckets and (s + 1) not in triplet_beats:
+                    slot_buckets[s + 1].append(rn)
+                elif abs(rn.pitch - head.pitch) <= 2:
+                    # Drop minor 2nd / major 2nd smear inside a lead slot
+                    continue
+                else:
+                    stay.append(rn)
+            slot_buckets[s] = stay
 
     num_bars = max(total_bars or 0, math.ceil(max(1, max_end_slot) / slots_per_bar))
     bars: list[Bar] = []
@@ -194,7 +311,8 @@ def quantize_to_bars(
         bar_end = bar_start + slots_per_bar
 
         active_slots = sorted(s for s in slot_buckets if bar_start <= s < bar_end)
-        if not active_slots:
+        bar_triplets = sorted(q for q in triplet_beats if bar_start <= q < bar_end)
+        if not active_slots and not bar_triplets:
             bars.append(
                 Bar(
                     beats=[
@@ -208,13 +326,26 @@ def quantize_to_bars(
         beats: list[Beat] = []
         cursor = bar_start
 
-        for idx, s in enumerate(active_slots):
+        # Merge normal slots and triplet quarter-beats chronologically
+        events: list[tuple[int, str]] = [(s, "slot") for s in active_slots] + [
+            (q, "triplet") for q in bar_triplets
+        ]
+        events.sort(key=lambda x: x[0])
+
+        for ev_idx, (s, kind) in enumerate(events):
+            if s < cursor:
+                continue
             if s > cursor:
                 for dur, dotted in decompose_slots(s - cursor):
                     beats.append(Beat(duration=dur, dotted=dotted or None, rest=True, notes=[]))
                 cursor = s
 
-            next_onset = active_slots[idx + 1] if idx + 1 < len(active_slots) else bar_end
+            if kind == "triplet":
+                beats.extend(triplet_beats[s])
+                cursor = s + 4
+                continue
+
+            next_onset = events[ev_idx + 1][0] if ev_idx + 1 < len(events) else bar_end
             bucket = slot_buckets[s]
             # Deduplicate identical pitches in same slot (keep highest confidence)
             by_pitch: dict[int, RawNote] = {}

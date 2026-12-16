@@ -119,9 +119,9 @@ def _get_guitar_model(checkpoint: str = "guitar-fl.pth", device: str = "auto"):
         instrument="guitar",
         checkpoint_path=ckpt_path,
         device=device,
-        onset_threshold=0.35,
-        offset_threshold=0.3,
-        frame_threshold=0.15,
+        onset_threshold=0.40,
+        offset_threshold=0.35,
+        frame_threshold=0.25,
     )
     _GUITAR_MODEL_CACHE[cache_key] = model
     return model

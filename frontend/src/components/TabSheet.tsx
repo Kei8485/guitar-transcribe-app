@@ -25,6 +25,28 @@ function samePlaybackRange(
   return a.startTick === b.startTick && a.endTick === b.endTick;
 }
 
+function findBeatAtTick(
+  track: alphaTab.model.Track | undefined,
+  tick: number
+): alphaTab.model.Beat | null {
+  if (!track?.staves?.[0]?.bars) return null;
+  for (const bar of track.staves[0].bars) {
+    const start = bar.masterBar.start;
+    const end = start + bar.masterBar.calculateDuration();
+    if (tick >= start && tick < end) {
+      const voice = bar.voices?.[0];
+      if (!voice?.beats?.length) return null;
+      for (const beat of voice.beats) {
+        const bStart = beat.absolutePlaybackStart;
+        const bEnd = bStart + beat.playbackDuration;
+        if (tick >= bStart && tick < bEnd) return beat;
+      }
+      return voice.beats[0];
+    }
+  }
+  return null;
+}
+
 function mapAlphaTabBeatNotes(beat: alphaTab.model.Beat | null | undefined): FretNoteMarker[] {
   if (!beat || !beat.notes) return [];
   const trackName = beat.voice?.bar?.staff?.track?.name ?? '';
@@ -139,6 +161,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   const {
     score,
     trackView,
+    fretboardTrack,
     speed,
     synthVolume,
     isPlaying,
@@ -230,13 +253,16 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       const barIdx = beat.voice?.bar?.index ?? 0;
       setCurrentBarIndex(barIdx);
 
-      // In 'both' mode, primaryApi plays both Lead & Rhythm tracks in one synth;
-      // filter fretboard markers to whichever track is selected by fretboardTrack.
-      if (st.trackView === 'both') {
-        const trackName = beat.voice?.bar?.staff?.track?.name ?? '';
-        const isRhythmBeat = trackName.includes('Rhythm');
-        if (st.fretboardTrack === 'rhythm' && !isRhythmBeat) return;
-        if (st.fretboardTrack === 'lead' && isRhythmBeat) return;
+      // In 'both' mode, look up the exact beat from the chosen track (Lead or Rhythm)
+      if (st.trackView === 'both' && api.score?.tracks) {
+        const targetTrack =
+          st.fretboardTrack === 'rhythm' ? api.score.tracks[1] : api.score.tracks[0];
+        const targetBeat = findBeatAtTick(targetTrack, beat.absolutePlaybackStart) ?? beat;
+        setBeatMarkers(
+          mapAlphaTabBeatNotes(targetBeat),
+          mapAlphaTabBeatNotes(targetBeat.nextBeat)
+        );
+        return;
       }
 
       const active = mapAlphaTabBeatNotes(beat);
@@ -388,6 +414,22 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       secondaryApiRef.current = null;
     };
   }, [trackView, score, setSelectedNotes]);
+
+  // Update fretboard markers immediately when switching Lead/Rhythm on the fretboard (even if paused)
+  useEffect(() => {
+    const api = primaryApiRef.current;
+    if (!api?.score?.tracks?.length) return;
+    const targetTrack =
+      trackView === 'both'
+        ? fretboardTrack === 'rhythm'
+          ? api.score.tracks[1]
+          : api.score.tracks[0]
+        : api.score.tracks[0];
+    const beat = findBeatAtTick(targetTrack, api.tickPosition ?? 0);
+    if (beat) {
+      setBeatMarkers(mapAlphaTabBeatNotes(beat), mapAlphaTabBeatNotes(beat.nextBeat));
+    }
+  }, [fretboardTrack, trackView, setBeatMarkers]);
 
   // Sync speed, synthVolume & loop state across both instances
   useEffect(() => {

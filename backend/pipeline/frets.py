@@ -24,22 +24,25 @@ def detect_tuning(notes: list[RawNote], capo: int = 0) -> tuple[str, list[int]]:
         return COMMON_TUNINGS[0]
 
     reliable = [n for n in notes if n.confidence >= 0.35] or notes
-    min_pitch = min(n.pitch for n in reliable)
+    sorted_pitches = sorted(n.pitch for n in reliable)
+    # 5th-percentile low anchor: tolerates 1-2 stray sub-octave/bass ghosts on long clips
+    low_anchor = sorted_pitches[len(sorted_pitches) // 20]
+
+    # If the 5th-percentile lowest note fits inside Standard E, keep Standard E
+    if low_anchor >= COMMON_TUNINGS[0][1][0] + capo:
+        return COMMON_TUNINGS[0][0], list(COMMON_TUNINGS[0][1])
 
     best_name, best_tuning = COMMON_TUNINGS[0]
     best_score = float("-inf")
 
     for name, tuning in COMMON_TUNINGS:
         lowest_open = tuning[0] + capo
-        if min_pitch < lowest_open:
-            # Penalize tunings that cannot even play the lowest reliable note
-            score = -1000.0 - (lowest_open - min_pitch) * 20.0
+        if low_anchor < lowest_open:
+            score = -1000.0 - (lowest_open - low_anchor) * 20.0
         else:
             open_set = {p + capo for p in tuning}
             open_hits = sum(1 for n in reliable if n.pitch in open_set)
-            # Slight preference for Standard E when tied (avoid false Drop D on standard songs)
-            standard_bias = 2.0 if name.startswith("Standard") else 0.0
-            score = open_hits * 1.5 + standard_bias - (40 - tuning[0]) * 0.25
+            score = open_hits * 1.5 - (40 - tuning[0]) * 0.5
 
         if score > best_score:
             best_score = score

@@ -71,7 +71,7 @@ def cleanup_notes(
             overlap = min(upper.end_sec, fund.end_sec) - max(upper.start_sec, fund.start_sec)
             if overlap <= 0:
                 continue
-            if (overlap / upper_dur) >= overtone_overlap_ratio and fund.confidence >= upper.confidence * 1.15:
+            if (overlap / upper_dur) >= overtone_overlap_ratio and fund.confidence >= upper.confidence * 0.9:
                 keep[i] = False
                 break
 

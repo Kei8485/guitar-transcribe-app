@@ -4,8 +4,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Literal
 
 from pipeline.score import RawNote
+
+TranscriberBackend = Literal["auto", "guitar_gaps", "basic_pitch"]
+
+_GUITAR_MODEL_CACHE: dict[str, object] = {}
 
 
 class AudioNormalizationError(RuntimeError):
@@ -43,7 +48,7 @@ def normalize_to_wav(input_path: Path, output_wav: Path, *, sample_rate: int = 2
     return output_wav
 
 
-def transcribe_audio(
+def transcribe_with_basic_pitch(
     audio_path: Path,
     *,
     onset_threshold: float = 0.5,
@@ -91,6 +96,105 @@ def transcribe_audio(
         )
     raw_notes.sort(key=lambda n: (n.start_sec, n.pitch))
     return raw_notes
+
+
+def _get_guitar_gaps_model(device: str = "auto"):
+    """Load and cache the GAPS PyTorch guitar transcription model."""
+    if device in _GUITAR_MODEL_CACHE:
+        return _GUITAR_MODEL_CACHE[device]
+
+    try:
+        import truststore
+
+        truststore.inject_into_ssl()
+    except ImportError:
+        pass
+
+    from hf_midi_transcription import MidiTranscriptionModel
+
+    model = MidiTranscriptionModel(
+        instrument="guitar",
+        device=device,
+        onset_threshold=0.35,
+        offset_threshold=0.3,
+        frame_threshold=0.15,
+    )
+    _GUITAR_MODEL_CACHE[device] = model
+    return model
+
+
+def transcribe_with_guitar_gaps(
+    audio_path: Path,
+    *,
+    device: str = "auto",
+) -> list[RawNote]:
+    """Run PyTorch GPU guitar transcription model (GAPS) and return RawNotes."""
+    try:
+        import librosa
+    except ImportError as exc:
+        raise RuntimeError("librosa is required for guitar_gaps transcription.") from exc
+
+    model = _get_guitar_gaps_model(device=device)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        wav_path = Path(tmpdir) / "normalized_16k.wav"
+        midi_path = Path(tmpdir) / "out.mid"
+        normalize_to_wav(audio_path, wav_path, sample_rate=16000)
+        audio_arr, _ = librosa.load(str(wav_path), sr=16000, mono=True)
+        _, result = model.transcribe_audio_array(audio_arr, str(midi_path), activations=True)
+
+    events = result.get("est_note_events", [])
+    raw_notes: list[RawNote] = []
+    for ev in events:
+        conf = max(0.35, min(1.0, float(ev.get("velocity", 80)) / 100.0))
+        raw_notes.append(
+            RawNote(
+                pitch=int(ev["midi_note"]),
+                start_sec=float(ev["onset_time"]),
+                end_sec=float(ev["offset_time"]),
+                confidence=conf,
+            )
+        )
+    raw_notes.sort(key=lambda n: (n.start_sec, n.pitch))
+    return raw_notes
+
+
+def transcribe_audio(
+    audio_path: Path,
+    *,
+    backend: TranscriberBackend = "auto",
+    onset_threshold: float = 0.5,
+    frame_threshold: float = 0.3,
+    minimum_note_length_ms: float = 58.0,
+    minimum_frequency: float = 70.0,
+    maximum_frequency: float = 1400.0,
+) -> list[RawNote]:
+    """Transcribe guitar audio using Guitar-GAPS (GPU PyTorch, default) or Basic Pitch."""
+    if backend == "guitar_gaps":
+        return transcribe_with_guitar_gaps(audio_path)
+    if backend == "basic_pitch":
+        return transcribe_with_basic_pitch(
+            audio_path,
+            onset_threshold=onset_threshold,
+            frame_threshold=frame_threshold,
+            minimum_note_length_ms=minimum_note_length_ms,
+            minimum_frequency=minimum_frequency,
+            maximum_frequency=maximum_frequency,
+        )
+
+    # auto: prefer guitar-specific PyTorch model when installed, fall back to Basic Pitch
+    try:
+        import hf_midi_transcription  # noqa: F401
+    except ImportError:
+        return transcribe_with_basic_pitch(
+            audio_path,
+            onset_threshold=onset_threshold,
+            frame_threshold=frame_threshold,
+            minimum_note_length_ms=minimum_note_length_ms,
+            minimum_frequency=minimum_frequency,
+            maximum_frequency=maximum_frequency,
+        )
+    return transcribe_with_guitar_gaps(audio_path)
 
 
 def estimate_audio_tempo(audio_path: Path, *, start_bpm: float = 85.0) -> float | None:

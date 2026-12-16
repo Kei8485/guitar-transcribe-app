@@ -31,6 +31,9 @@ def split_lead_rhythm(
         else:
             clusters.append([note])
 
+    chord_cluster_count = sum(1 for c in clusters if len(c) >= 2)
+    has_real_chords = chord_cluster_count >= 3
+
     lead_notes: list[RawNote] = []
     rhythm_notes: list[RawNote] = []
     last_lead_pitch: int | None = None
@@ -38,8 +41,13 @@ def split_lead_rhythm(
     for cluster in clusters:
         if len(cluster) == 1:
             n = cluster[0]
-            # Low power-chord root/single bassy hit far below recent lead melody -> Rhythm
-            if last_lead_pitch is not None and n.pitch < 55 and (last_lead_pitch - n.pitch) >= 12:
+            # Low power-chord root/single bassy hit far below recent lead melody -> Rhythm (only if chords exist)
+            if (
+                has_real_chords
+                and last_lead_pitch is not None
+                and n.pitch < 55
+                and (last_lead_pitch - n.pitch) >= 12
+            ):
                 rhythm_notes.append(n)
             else:
                 lead_notes.append(n)

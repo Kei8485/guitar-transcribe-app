@@ -10,7 +10,7 @@ from pipeline.key import detect_key
 from pipeline.modes import split_lead_rhythm
 from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
-from pipeline.transcribe import estimate_audio_tempo, transcribe_audio
+from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
 
 TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
     "standard": COMMON_TUNINGS[0],
@@ -112,12 +112,15 @@ def transcribe_file_to_score(
     bpm: float | None = None,
     tuning_preset: str = "auto",
     capo: int = 0,
-    transcriber: Callable[[Path], list[RawNote]] = transcribe_audio,
+    backend: TranscriberBackend = "auto",
+    transcriber: Callable[[Path], list[RawNote]] | None = None,
 ) -> Score:
-    raw_notes = transcriber(audio_path)
-    resolved_bpm = bpm
-    if resolved_bpm is None and transcriber is transcribe_audio:
-        resolved_bpm = estimate_audio_tempo(audio_path)
+    if transcriber is not None:
+        raw_notes = transcriber(audio_path)
+        resolved_bpm = bpm
+    else:
+        raw_notes = transcribe_audio(audio_path, backend=backend)
+        resolved_bpm = bpm if bpm is not None else estimate_audio_tempo(audio_path)
     return build_score_from_notes(
         raw_notes,
         title=title or audio_path.stem,
@@ -140,6 +143,12 @@ def main() -> None:
         help="Guitar tuning preset (default: auto)",
     )
     parser.add_argument("--capo", type=int, default=0, help="Capo fret (0-12)")
+    parser.add_argument(
+        "--model",
+        choices=["auto", "guitar_gaps", "basic_pitch"],
+        default="auto",
+        help="Transcription model backend (default: auto -> GPU guitar_gaps if installed)",
+    )
     args = parser.parse_args()
 
     score = transcribe_file_to_score(
@@ -148,6 +157,7 @@ def main() -> None:
         bpm=args.bpm,
         tuning_preset=args.tuning,
         capo=args.capo,
+        backend=args.model,
     )
 
     out_path = args.out or args.audio.with_suffix(".score.json")

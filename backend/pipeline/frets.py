@@ -115,7 +115,16 @@ def _local_cost(combo: tuple[tuple[int, int], ...]) -> float:
     avg_fret = (sum(fretted) / len(fretted)) if fretted else 0.0
     # Very gentle preference against extreme frets > 19 when lower options exist
     high_fret_pen = sum(max(0, f - 19) * 0.35 for f in fretted)
-    return span * 1.5 + avg_fret * 0.06 + high_fret_pen
+    # Discourage high frets on thick wound strings (E/A > 12, D > 14) when thinner strings exist
+    wound_pen = 0.0
+    for s, f in combo:
+        if s == 6 and f > 12:
+            wound_pen += (f - 12) * 0.9
+        elif s == 5 and f > 12:
+            wound_pen += (f - 12) * 0.7
+        elif s == 4 and f > 14:
+            wound_pen += (f - 14) * 0.5
+    return span * 1.5 + avg_fret * 0.06 + high_fret_pen + wound_pen
 
 
 class DpFretAssigner:

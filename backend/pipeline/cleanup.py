@@ -69,9 +69,17 @@ def cleanup_notes(
             if fund.pitch not in (upper.pitch - 12, upper.pitch - 19):
                 continue
             overlap = min(upper.end_sec, fund.end_sec) - max(upper.start_sec, fund.start_sec)
-            if overlap <= 0:
-                continue
-            if (overlap / upper_dur) >= overtone_overlap_ratio and fund.confidence >= upper.confidence * 0.9:
+            is_pick_squeak = (
+                upper_dur <= 0.11
+                and upper.confidence < 0.45
+                and fund.confidence >= upper.confidence * 1.1
+                and abs(upper.start_sec - fund.start_sec) <= 0.08
+            )
+            if (
+                overlap > 0
+                and (overlap / upper_dur) >= overtone_overlap_ratio
+                and fund.confidence >= upper.confidence * 0.9
+            ) or is_pick_squeak:
                 keep[i] = False
                 break
 

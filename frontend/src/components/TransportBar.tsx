@@ -202,41 +202,35 @@ export function TransportBar({
           </span>
         </div>
 
-        {/* Center: Loop + Speed + Metronome */}
+        {/* Center: Loop + Speed + Count-in + Metronome */}
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setIsLooping(!isLooping)}
-            className={`px-2.5 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
+            onClick={() => {
+              if (isLooping) {
+                onClearLoop();
+              } else if (hasCustomLoopRange) {
+                setIsLooping(true);
+              } else {
+                onLoopPhrase();
+              }
+            }}
+            className={`h-8 px-3 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               isLooping
                 ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fde68a]'
                 : 'bg-[#22262e] border-[#3c4352] text-[#e2e8f0] hover:text-white hover:bg-[#2a303a]'
             }`}
-            title="Toggle loop (L)"
+            title={
+              isLooping
+                ? 'Turn off loop (L)'
+                : hasCustomLoopRange
+                  ? 'Loop selected bars (L)'
+                  : 'Loop current phrase (L)'
+            }
           >
             <Repeat className="w-3.5 h-3.5" />
-            Loop
+            <span>Loop</span>
           </button>
-
-          <button
-            type="button"
-            onClick={onLoopPhrase}
-            className="px-2.5 py-1.5 rounded-md border border-[#3c4352] bg-[#22262e] text-xs font-medium text-[#e2e8f0] hover:text-white hover:bg-[#2a303a] transition-colors cursor-pointer hidden sm:inline-flex"
-            title="Loop current phrase"
-          >
-            Loop phrase
-          </button>
-
-          {hasCustomLoopRange && (
-            <button
-              type="button"
-              onClick={onClearLoop}
-              className="px-2 py-1 rounded-md text-xs font-medium text-[#fbbf24] hover:text-[#fde68a] hover:bg-[#f59e0b]/15 transition-colors cursor-pointer"
-              title="Clear selected loop range"
-            >
-              Clear range
-            </button>
-          )}
 
           <div className="flex items-center gap-1.5 ml-1">
             <label htmlFor="speed-select" className="text-xs font-medium text-[#94a3b8] hidden sm:inline">

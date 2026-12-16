@@ -146,7 +146,14 @@ export function Fretboard({
         <div className="flex items-center gap-3">
           <div className="hidden xl:flex items-center gap-3.5 text-[11px] text-[#cbd5e1] mr-1">
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] inline-block" /> Playing
+              <span
+                className={`w-2.5 h-2.5 rounded-full inline-block ${
+                  showTrackToggle && fretboardTrack === 'rhythm'
+                    ? 'bg-[#10b981]'
+                    : 'bg-[#3b82f6]'
+                }`}
+              />
+              Playing
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full border border-[#60a5fa] inline-block" /> Next
@@ -467,7 +474,11 @@ export function Fretboard({
                           cx={cx}
                           cy={y}
                           r={10}
-                          fill={active.track === 'Rhythm' ? '#10b981' : '#3b82f6'}
+                          fill={
+                            showTrackToggle && fretboardTrack === 'rhythm'
+                              ? '#10b981'
+                              : '#3b82f6'
+                          }
                           stroke="#f8fafc"
                           strokeWidth={1.4}
                         />

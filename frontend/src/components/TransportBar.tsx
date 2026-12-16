@@ -20,8 +20,7 @@ import { usePlayerStore } from '../store/playerStore';
 type TransportBarProps = {
   onPlayPause: () => void;
   onStop: () => void;
-  onLoopPhrase: () => void;
-  onClearLoop: () => void;
+  onToggleLoop: () => void;
 };
 
 function formatTime(ms: number): string {
@@ -33,12 +32,7 @@ function formatTime(ms: number): string {
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.25];
 
-export function TransportBar({
-  onPlayPause,
-  onStop,
-  onLoopPhrase,
-  onClearLoop,
-}: TransportBarProps) {
+export function TransportBar({ onPlayPause, onStop, onToggleLoop }: TransportBarProps) {
   const {
     isPlaying,
     isPlayerReady,
@@ -50,7 +44,6 @@ export function TransportBar({
     synthVolume,
     setSynthVolume,
     isLooping,
-    setIsLooping,
     hasCustomLoopRange,
     showScale,
     toggleScale,
@@ -212,15 +205,7 @@ export function TransportBar({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              if (isLooping) {
-                onClearLoop();
-              } else if (hasCustomLoopRange) {
-                setIsLooping(true);
-              } else {
-                onLoopPhrase();
-              }
-            }}
+            onClick={onToggleLoop}
             className={`h-8 px-3 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all duration-150 cursor-pointer ${
               isLooping
                 ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fde68a]'

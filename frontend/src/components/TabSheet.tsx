@@ -331,12 +331,20 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   useEffect(() => {
     const api = primaryApiRef.current;
     if (!api) return;
-    setIsScoreRendering(true);
+    if (countInTimerRef.current !== null) {
+      window.clearTimeout(countInTimerRef.current);
+      countInTimerRef.current = null;
+      usePlayerStore.getState().setCountInBeat(null);
+    }
+    metronome.stopVoice();
+    lastFiredBeatRef.current = -1;
+    lastRawTickRef.current = 0;
+    setSelectedNotes([]);
     api.settings.display.barsPerRow = trackView === 'both' ? 2 : 3;
     api.updateSettings();
     // In 'both' mode, primary loads BOTH tracks into ONE synth (0ms drift, renders track 0 = Lead)
     api.tex(toAlphaTex(score, trackView));
-  }, [score, trackView, setIsScoreRendering]);
+  }, [score, trackView, setSelectedNotes]);
 
   // Secondary alphaTab instance (Rhythm column when trackView === 'both')
   useEffect(() => {
@@ -345,14 +353,12 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         secondaryApiRef.current.destroy();
         secondaryApiRef.current = null;
       }
-      setSecondaryReady(false);
       return;
     }
 
     const el = secondaryContainerRef.current;
     if (!el) return;
 
-    setSecondaryReady(false);
     const settings = createStudioSettings({
       enablePlayer: true,
       scrollEl: null,
@@ -372,6 +378,10 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         api.playbackRange = pri.playbackRange;
         api.tickPosition = pri.tickPosition;
       }
+    });
+
+    api.renderStarted.on(() => {
+      setSecondaryReady(false);
     });
 
     api.renderFinished.on(() => {
@@ -412,8 +422,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     return () => {
       api.destroy();
       secondaryApiRef.current = null;
+      setSecondaryReady(false);
     };
-  }, [trackView, score, setSelectedNotes]);
+  }, [trackView, score, setSelectedNotes, setHasCustomLoopRange]);
 
   // Update fretboard markers immediately when switching Lead/Rhythm on the fretboard (even if paused)
   useEffect(() => {

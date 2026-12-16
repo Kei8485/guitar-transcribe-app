@@ -42,6 +42,23 @@ export default function App() {
     ? { ...score.key, scale: scaleOverride ?? score.key.scale }
     : undefined;
 
+  const handleLoopPhrase = () => {
+    const phrase = score.phrases[activePhraseIndex];
+    if (!phrase) return;
+    tabRef.current?.loopPhrase(phrase.startBar, phrase.endBar);
+  };
+
+  const handleToggleLoop = () => {
+    const st = usePlayerStore.getState();
+    if (st.isLooping) {
+      tabRef.current?.clearLoopRange();
+    } else if (st.hasCustomLoopRange) {
+      st.setIsLooping(true);
+    } else {
+      handleLoopPhrase();
+    }
+  };
+
   // Global keyboard shortcuts: Space (play/pause), L (loop), F (fretboard), [ / ] (speed)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -62,7 +79,14 @@ export default function App() {
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         const st = usePlayerStore.getState();
-        st.setIsLooping(!st.isLooping);
+        if (st.isLooping) {
+          tabRef.current?.clearLoopRange();
+        } else if (st.hasCustomLoopRange) {
+          st.setIsLooping(true);
+        } else {
+          const phrase = st.score.phrases[st.activePhraseIndex];
+          if (phrase) tabRef.current?.loopPhrase(phrase.startBar, phrase.endBar);
+        }
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         usePlayerStore.getState().toggleFretboard();
@@ -88,12 +112,6 @@ export default function App() {
     tabRef.current?.seekToBar(phrase.startBar);
   };
 
-  const handleLoopPhrase = () => {
-    const phrase = score.phrases[activePhraseIndex];
-    if (!phrase) return;
-    tabRef.current?.loopPhrase(phrase.startBar, phrase.endBar);
-  };
-
   return (
     <div className="h-screen w-screen flex flex-col bg-[#121417] text-[#f3f4f6] overflow-hidden">
       <PlayerHeader onSelectPhrase={handleSelectPhrase} />
@@ -103,8 +121,7 @@ export default function App() {
       <TransportBar
         onPlayPause={() => tabRef.current?.playPause()}
         onStop={() => tabRef.current?.stop()}
-        onLoopPhrase={handleLoopPhrase}
-        onClearLoop={() => tabRef.current?.clearLoopRange()}
+        onToggleLoop={handleToggleLoop}
       />
 
       <div

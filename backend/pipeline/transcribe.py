@@ -8,9 +8,9 @@ from typing import Literal
 
 from pipeline.score import RawNote
 
-TranscriberBackend = Literal["auto", "guitar_gaps", "basic_pitch"]
+TranscriberBackend = Literal["auto", "guitar_fl", "guitar_gaps", "basic_pitch"]
 
-_GUITAR_MODEL_CACHE: dict[str, object] = {}
+_GUITAR_MODEL_CACHE: dict[tuple[str, str], object] = {}
 
 
 class AudioNormalizationError(RuntimeError):
@@ -98,10 +98,11 @@ def transcribe_with_basic_pitch(
     return raw_notes
 
 
-def _get_guitar_gaps_model(device: str = "auto"):
-    """Load and cache the GAPS PyTorch guitar transcription model."""
-    if device in _GUITAR_MODEL_CACHE:
-        return _GUITAR_MODEL_CACHE[device]
+def _get_guitar_model(checkpoint: str = "guitar-fl.pth", device: str = "auto"):
+    """Load and cache a PyTorch guitar transcription model from xavriley/midi-transcription-models."""
+    cache_key = (checkpoint, device)
+    if cache_key in _GUITAR_MODEL_CACHE:
+        return _GUITAR_MODEL_CACHE[cache_key]
 
     try:
         import truststore
@@ -110,31 +111,35 @@ def _get_guitar_gaps_model(device: str = "auto"):
     except ImportError:
         pass
 
+    from huggingface_hub import hf_hub_download
     from hf_midi_transcription import MidiTranscriptionModel
 
+    ckpt_path = hf_hub_download(repo_id="xavriley/midi-transcription-models", filename=checkpoint)
     model = MidiTranscriptionModel(
         instrument="guitar",
+        checkpoint_path=ckpt_path,
         device=device,
         onset_threshold=0.35,
         offset_threshold=0.3,
         frame_threshold=0.15,
     )
-    _GUITAR_MODEL_CACHE[device] = model
+    _GUITAR_MODEL_CACHE[cache_key] = model
     return model
 
 
-def transcribe_with_guitar_gaps(
+def transcribe_with_guitar_model(
     audio_path: Path,
     *,
+    checkpoint: str = "guitar-fl.pth",
     device: str = "auto",
 ) -> list[RawNote]:
-    """Run PyTorch GPU guitar transcription model (GAPS) and return RawNotes."""
+    """Run PyTorch GPU guitar transcription model (guitar-fl or guitar-gaps) and return RawNotes."""
     try:
         import librosa
     except ImportError as exc:
-        raise RuntimeError("librosa is required for guitar_gaps transcription.") from exc
+        raise RuntimeError("librosa is required for GPU guitar transcription.") from exc
 
-    model = _get_guitar_gaps_model(device=device)
+    model = _get_guitar_model(checkpoint=checkpoint, device=device)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         wav_path = Path(tmpdir) / "normalized_16k.wav"
@@ -169,9 +174,11 @@ def transcribe_audio(
     minimum_frequency: float = 70.0,
     maximum_frequency: float = 1400.0,
 ) -> list[RawNote]:
-    """Transcribe guitar audio using Guitar-GAPS (GPU PyTorch, default) or Basic Pitch."""
+    """Transcribe guitar audio using Guitar-FL (GPU PyTorch, default), Guitar-GAPS, or Basic Pitch."""
+    if backend == "guitar_fl":
+        return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
     if backend == "guitar_gaps":
-        return transcribe_with_guitar_gaps(audio_path)
+        return transcribe_with_guitar_model(audio_path, checkpoint="guitar-gaps.pth")
     if backend == "basic_pitch":
         return transcribe_with_basic_pitch(
             audio_path,
@@ -182,7 +189,7 @@ def transcribe_audio(
             maximum_frequency=maximum_frequency,
         )
 
-    # auto: prefer guitar-specific PyTorch model when installed, fall back to Basic Pitch
+    # auto: prefer guitar-fl PyTorch model when installed, fall back to Basic Pitch
     try:
         import hf_midi_transcription  # noqa: F401
     except ImportError:
@@ -194,7 +201,7 @@ def transcribe_audio(
             minimum_frequency=minimum_frequency,
             maximum_frequency=maximum_frequency,
         )
-    return transcribe_with_guitar_gaps(audio_path)
+    return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
 
 
 def estimate_audio_tempo(audio_path: Path, *, start_bpm: float = 85.0) -> float | None:

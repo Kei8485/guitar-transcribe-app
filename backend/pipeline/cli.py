@@ -168,9 +168,9 @@ def main() -> None:
     parser.add_argument("--capo", type=int, default=0, help="Capo fret (0-12)")
     parser.add_argument(
         "--model",
-        choices=["auto", "guitar_gaps", "basic_pitch"],
+        choices=["auto", "guitar_fl", "guitar_gaps", "basic_pitch"],
         default="auto",
-        help="Transcription model backend (default: auto -> GPU guitar_gaps if installed)",
+        help="Transcription model backend (default: auto -> GPU guitar_fl if installed)",
     )
     args = parser.parse_args()
 

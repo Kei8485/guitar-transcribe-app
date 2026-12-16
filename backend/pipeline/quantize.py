@@ -58,22 +58,42 @@ def refine_tempo_and_offset(
     notes: list[RawNote],
     initial_bpm: float,
 ) -> tuple[float, float]:
-    """Refine BPM (within +/-10%) and Beat-1 offset to best align note onsets to an 8th/16th grid."""
+    """Find the BPM and Beat-1 offset that best align note onsets to a 16th/8th rhythm grid.
+
+    Builds candidate BPMs from both `initial_bpm` and note inter-onset intervals (16th-note
+    and 8th-note hypotheses) so drumless solo guitar tracks don't get stuck on a wrong librosa
+    tempo (e.g. 96.5 BPM instead of 76 BPM on straight 16th-note runs).
+    """
     if len(notes) < 6:
         return round(initial_bpm, 1), (max(0.0, notes[0].start_sec) if notes else 0.0)
 
     onsets = sorted({round(n.start_sec, 4) for n in notes})
-    # Candidate anchor offsets from the first few onsets (avoids locking onto a single pre-note artifact)
     anchor_candidates = onsets[: min(5, len(onsets))]
 
-    # Search +/-10% around initial_bpm in 0.5 BPM steps
-    min_bpm = max(50.0, initial_bpm * 0.90)
-    max_bpm = min(200.0, initial_bpm * 1.10)
-    bpm_candidates: list[float] = []
-    b = round(min_bpm * 2.0) / 2.0
-    while b <= max_bpm + 1e-6:
-        bpm_candidates.append(b)
-        b += 0.5
+    # Compute IOI-based BPM hypotheses (16th-note pulse and 8th-note pulse)
+    iois = [
+        onsets[i + 1] - onsets[i]
+        for i in range(len(onsets) - 1)
+        if 0.08 <= (onsets[i + 1] - onsets[i]) <= 1.2
+    ]
+    centers: list[float] = [initial_bpm]
+    if iois:
+        med_ioi = median(iois)
+        bpm_as_16th = 60.0 / (med_ioi * 4.0)
+        bpm_as_8th = 60.0 / (med_ioi * 2.0)
+        for cand in (bpm_as_16th, bpm_as_8th):
+            if 55.0 <= cand <= 165.0:
+                centers.append(cand)
+
+    bpm_set: set[float] = set()
+    for c in centers:
+        lo = max(55.0, c * 0.92)
+        hi = min(165.0, c * 1.08)
+        b = round(lo * 2.0) / 2.0
+        while b <= hi + 1e-6:
+            bpm_set.add(b)
+            b += 0.5
+    bpm_candidates = sorted(bpm_set)
 
     best_bpm = round(initial_bpm, 1)
     best_anchor = anchor_candidates[0]
@@ -81,19 +101,20 @@ def refine_tempo_and_offset(
 
     for bpm in bpm_candidates:
         slot_sec = (60.0 / bpm) / 4.0  # 16th-note slot
+        # Gentle comfort-zone prior: prefer 68..132 BPM over extreme double/half time on ties
+        comfort_pen = 0.0
+        if bpm > 132.0:
+            comfort_pen = (bpm - 132.0) * 0.004
+        elif bpm < 68.0:
+            comfort_pen = (68.0 - bpm) * 0.004
+
         for anchor in anchor_candidates:
             total_err = 0.0
-            off_eighth = 0
             for t in onsets:
                 pos = (t - anchor) / slot_sec
                 nearest = round(pos)
-                err = abs(pos - nearest)
-                total_err += err
-                if nearest % 2 == 1:
-                    off_eighth += 1
-            # Slight preference for landing on 8th-note slots & staying near initial_bpm
-            bpm_prior = abs(bpm - initial_bpm) * 0.002
-            loss = (total_err / len(onsets)) + (off_eighth / len(onsets)) * 0.08 + bpm_prior
+                total_err += abs(pos - nearest)
+            loss = (total_err / len(onsets)) + comfort_pen
             if loss < best_loss:
                 best_loss = loss
                 best_bpm = bpm

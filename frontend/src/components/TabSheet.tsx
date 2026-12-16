@@ -218,6 +218,17 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       setBeatMarkers(active, next);
     });
 
+    api.beatMouseDown.on((beat) => {
+      if (!beat) return;
+      const tick = beat.absolutePlaybackStart;
+      lastRawTickRef.current = tick;
+      lastFiredBeatRef.current = Math.floor(tick / 960) - 1;
+      lastSyncWallMsRef.current = performance.now();
+      if (secondaryApiRef.current) {
+        secondaryApiRef.current.tickPosition = tick;
+      }
+    });
+
     api.noteMouseDown.on((note) => {
       if (!note) return;
       setSelectedNotes([{ string: 7 - note.string, fret: note.fret }]);
@@ -225,6 +236,10 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
     api.playbackRangeChanged.on((e) => {
       setHasCustomLoopRange(Boolean(e.playbackRange));
+      const sec = secondaryApiRef.current;
+      if (sec && sec.playbackRange !== e.playbackRange) {
+        sec.playbackRange = e.playbackRange;
+      }
     });
 
     // Load initial score
@@ -271,7 +286,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
     setSecondaryReady(false);
     const settings = createStudioSettings({
-      enablePlayer: false,
+      enablePlayer: true,
       scrollEl: null,
       barsPerRow: 2,
     });
@@ -279,13 +294,47 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     const api = new alphaTab.AlphaTabApi(el, settings);
     secondaryApiRef.current = api;
 
+    api.playerReady.on(() => {
+      api.masterVolume = 0; // Muted: primaryApi plays both tracks aloud
+      const pri = primaryApiRef.current;
+      const st = usePlayerStore.getState();
+      api.playbackSpeed = st.speed;
+      api.isLooping = st.isLooping;
+      if (pri) {
+        api.playbackRange = pri.playbackRange;
+        api.tickPosition = pri.tickPosition;
+        if (st.isPlaying) {
+          api.play();
+        }
+      }
+    });
+
     api.renderFinished.on(() => {
       setSecondaryReady(true);
+    });
+
+    api.beatMouseDown.on((beat) => {
+      if (!beat) return;
+      const tick = beat.absolutePlaybackStart;
+      lastRawTickRef.current = tick;
+      lastFiredBeatRef.current = Math.floor(tick / 960) - 1;
+      lastSyncWallMsRef.current = performance.now();
+      if (primaryApiRef.current) {
+        primaryApiRef.current.tickPosition = tick;
+      }
     });
 
     api.noteMouseDown.on((note) => {
       if (!note) return;
       setSelectedNotes([{ string: 7 - note.string, fret: note.fret, track: 'Rhythm' }]);
+    });
+
+    api.playbackRangeChanged.on((e) => {
+      setHasCustomLoopRange(Boolean(e.playbackRange));
+      const pri = primaryApiRef.current;
+      if (pri && pri.playbackRange !== e.playbackRange) {
+        pri.playbackRange = e.playbackRange;
+      }
     });
 
     api.tex(toAlphaTex(score, 'rhythm'));
@@ -296,11 +345,10 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     };
   }, [trackView, score, setSelectedNotes]);
 
-  // Sync speed, synthVolume & loop state
+  // Sync speed, synthVolume & loop state across both instances
   useEffect(() => {
-    const api = primaryApiRef.current;
-    if (!api) return;
-    api.playbackSpeed = speed;
+    if (primaryApiRef.current) primaryApiRef.current.playbackSpeed = speed;
+    if (secondaryApiRef.current) secondaryApiRef.current.playbackSpeed = speed;
   }, [speed]);
 
   useEffect(() => {
@@ -310,9 +358,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   }, [synthVolume]);
 
   useEffect(() => {
-    const api = primaryApiRef.current;
-    if (!api) return;
-    api.isLooping = isLooping;
+    if (primaryApiRef.current) primaryApiRef.current.isLooping = isLooping;
+    if (secondaryApiRef.current) secondaryApiRef.current.isLooping = isLooping;
   }, [isLooping]);
 
   // High-precision MIDI-tick metronome clock (960 ticks = 1 quarter beat at ANY speed/BPM)
@@ -393,6 +440,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
               lastRawTickRef.current = api.tickPosition ?? 0;
               lastSyncWallMsRef.current = performance.now();
               api.playPause();
+              secondaryApiRef.current?.playPause();
             }
           };
 
@@ -401,6 +449,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         }
 
         api.playPause();
+        secondaryApiRef.current?.playPause();
       },
       stop: () => {
         if (countInTimerRef.current !== null) {
@@ -412,6 +461,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         lastFiredBeatRef.current = -1;
         lastRawTickRef.current = 0;
         primaryApiRef.current?.stop();
+        secondaryApiRef.current?.stop();
         setBeatMarkers([], []);
         setCurrentBarIndex(0);
       },
@@ -421,6 +471,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         const masterBar = api.score.masterBars[barIndex];
         if (!masterBar) return;
         api.tickPosition = masterBar.start;
+        if (secondaryApiRef.current) {
+          secondaryApiRef.current.tickPosition = masterBar.start;
+        }
         lastRawTickRef.current = masterBar.start;
         lastFiredBeatRef.current = Math.floor(masterBar.start / 960) - 1;
         lastSyncWallMsRef.current = performance.now();
@@ -435,12 +488,18 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
 
         const startTick = startMaster.start;
         const endTick = endMaster.start + endMaster.calculateDuration();
-        api.playbackRange = { startTick, endTick };
+        const range = { startTick, endTick };
+        api.playbackRange = range;
         api.tickPosition = startTick;
+        api.isLooping = true;
+        if (secondaryApiRef.current) {
+          secondaryApiRef.current.playbackRange = range;
+          secondaryApiRef.current.tickPosition = startTick;
+          secondaryApiRef.current.isLooping = true;
+        }
         lastRawTickRef.current = startTick;
         lastFiredBeatRef.current = Math.floor(startTick / 960) - 1;
         lastSyncWallMsRef.current = performance.now();
-        api.isLooping = true;
         usePlayerStore.getState().setIsLooping(true);
         setCurrentBarIndex(startBar);
       },
@@ -449,6 +508,10 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
         if (!api) return;
         api.playbackRange = null;
         api.isLooping = false;
+        if (secondaryApiRef.current) {
+          secondaryApiRef.current.playbackRange = null;
+          secondaryApiRef.current.isLooping = false;
+        }
         usePlayerStore.getState().setIsLooping(false);
       },
     }),

@@ -1,4 +1,4 @@
-export type MetronomeSoundMode = 'click' | 'voice' | 'both';
+export type MetronomeSoundMode = "click" | "voice" | "both";
 
 class MetronomeEngine {
   private ctx: AudioContext | null = null;
@@ -10,11 +10,12 @@ class MetronomeEngine {
   private loadingPromise: Promise<void> | null = null;
 
   private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === "undefined") return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
@@ -28,13 +29,16 @@ class MetronomeEngine {
       comp.connect(this.ctx.destination);
       this.limiter = comp;
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === "suspended") {
       void this.ctx.resume();
     }
     return this.ctx;
   }
 
-  private async fetchAndDecode(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+  private async fetchAndDecode(
+    ctx: AudioContext,
+    url: string,
+  ): Promise<AudioBuffer | null> {
     try {
       const res = await fetch(url);
       if (!res.ok) return null;
@@ -48,15 +52,18 @@ class MetronomeEngine {
   async preload(): Promise<void> {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.accentBuffer && this.beatBuffer && this.voiceBuffers.size >= 4) return;
+    if (this.accentBuffer && this.beatBuffer && this.voiceBuffers.size >= 4)
+      return;
     if (this.loadingPromise) return this.loadingPromise;
 
     this.loadingPromise = (async () => {
       try {
         const [accent, beat, ...voices] = await Promise.all([
-          this.fetchAndDecode(ctx, '/sounds/metronome-accent.wav'),
-          this.fetchAndDecode(ctx, '/sounds/metronome-beat.wav'),
-          ...[1, 2, 3, 4, 5, 6].map((n) => this.fetchAndDecode(ctx, `/sounds/voice-${n}.wav`)),
+          this.fetchAndDecode(ctx, "/sounds/metronome-accent.wav"),
+          this.fetchAndDecode(ctx, "/sounds/metronome-beat.wav"),
+          ...[1, 2, 3, 4, 5, 6].map((n) =>
+            this.fetchAndDecode(ctx, `/sounds/voice-${n}.wav`),
+          ),
         ]);
         if (accent) this.accentBuffer = accent;
         if (beat) this.beatBuffer = beat;
@@ -74,7 +81,7 @@ class MetronomeEngine {
   private playBuffer(
     buffer: AudioBuffer | null | undefined,
     gainLevel: number,
-    isVoice = false
+    isVoice = false,
   ): void {
     if (gainLevel <= 0) return;
     const ctx = this.ensureContext();
@@ -110,21 +117,30 @@ class MetronomeEngine {
   }
 
   playClick(isAccent: boolean, volume: number): void {
-    this.playBuffer(isAccent ? this.accentBuffer : this.beatBuffer, volume * 2.4, false);
+    this.playBuffer(
+      isAccent ? this.accentBuffer : this.beatBuffer,
+      volume * 2.4,
+      false,
+    );
   }
 
   playVoice(beatNumber: number, volume: number): void {
     const buf =
-      this.voiceBuffers.get(beatNumber) ?? this.voiceBuffers.get(((beatNumber - 1) % 4) + 1);
+      this.voiceBuffers.get(beatNumber) ??
+      this.voiceBuffers.get(((beatNumber - 1) % 4) + 1);
     this.playBuffer(buf, volume * 1.8, true);
   }
 
-  triggerBeat(beatNumber: number, mode: MetronomeSoundMode, volume: number): void {
+  triggerBeat(
+    beatNumber: number,
+    mode: MetronomeSoundMode,
+    volume: number,
+  ): void {
     const isAccent = beatNumber === 1;
-    if (mode === 'click' || mode === 'both') {
+    if (mode === "click" || mode === "both") {
       this.playClick(isAccent, volume);
     }
-    if (mode === 'voice' || mode === 'both') {
+    if (mode === "voice" || mode === "both") {
       this.playVoice(beatNumber, volume);
     }
   }

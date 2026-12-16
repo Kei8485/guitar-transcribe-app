@@ -4,6 +4,9 @@ A Songsterr-style web app that turns uploaded guitar audio/video into an interac
 
 See [`docs/plan.md`](docs/plan.md) for the full architecture, pipeline, security checklist, and phased roadmap.
 
+= = start = =
+for frontend folder
+npm run dev
 = = = = = Folder Struction Explanation = = = = =
 .venv: Your isolated Python 3.11 environment holding installed packages like PyTorch and FastAPI (greyed out because Git ignores it).
 

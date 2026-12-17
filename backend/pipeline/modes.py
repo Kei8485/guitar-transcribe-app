@@ -63,7 +63,10 @@ def split_lead_rhythm(
         top = cluster[-1]
 
         if not has_real_chords:
-            # Solo guitar piece with occasional ring-out/octave overlap: keep melodic top voice on Lead
+            # Solo guitar piece: keep melodic top voice plus any non-octave-ghost double-stop/chord notes
+            for rn in cluster[:-1]:
+                if rn.pitch not in (top.pitch - 12, top.pitch - 19):
+                    lead_notes.append(rn)
             lead_notes.append(top)
             last_lead_pitch = top.pitch
             continue

@@ -31,6 +31,13 @@ class Note(BaseModel):
     fret: int = Field(ge=0, le=24)
     pitch: int = Field(ge=20, le=108)
     confidence: float = Field(ge=0.0, le=1.0)
+    tie: bool | None = None
+    hammer_on: bool | None = Field(default=None, alias="hammerOn")
+    slide: Literal["legato", "shift"] | None = None
+    bend: Literal[2, 4] | None = None
+    harmonic: Literal["pinch", "natural"] | None = None
+    vibrato: bool | None = None
+    palm_mute: bool | None = Field(default=None, alias="palmMute")
 
 
 class Beat(BaseModel):

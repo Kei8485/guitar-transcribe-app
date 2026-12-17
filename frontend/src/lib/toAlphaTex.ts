@@ -20,6 +20,11 @@ function formatBeatEffects(beat: Beat): string {
   return mods.length > 0 ? `{${mods.join(' ')}}` : '';
 }
 
+function formatNoteToken(n: Note): string {
+  // AlphaTex: fret.string{noteEffects} (tied continuation uses -.string)
+  return n.tie ? `-.${n.string}` : `${n.fret}.${n.string}${formatNoteEffects(n)}`;
+}
+
 function formatBeat(beat: Beat): string {
   const beatFx = formatBeatEffects(beat);
 
@@ -28,14 +33,10 @@ function formatBeat(beat: Beat): string {
   }
 
   if (beat.notes.length === 1) {
-    const n = beat.notes[0];
-    // AlphaTex: fret.string{noteEffects}.duration{beatEffects} (string 1 = high e, 6 = low E)
-    return `${n.fret}.${n.string}${formatNoteEffects(n)}.${beat.duration}${beatFx}`;
+    return `${formatNoteToken(beat.notes[0])}.${beat.duration}${beatFx}`;
   }
 
-  const chordNotes = beat.notes
-    .map((n) => `${n.fret}.${n.string}${formatNoteEffects(n)}`)
-    .join(' ');
+  const chordNotes = beat.notes.map(formatNoteToken).join(' ');
   return `(${chordNotes}).${beat.duration}${beatFx}`;
 }
 

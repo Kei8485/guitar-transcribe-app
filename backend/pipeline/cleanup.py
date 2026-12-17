@@ -124,7 +124,7 @@ def cleanup_notes(
                 nxt = no_ghosts[j]
                 gap = nxt.start_sec - run[-1].end_sec
                 if (
-                    gap <= 0.06
+                    gap <= 0.015
                     and nxt.duration_sec <= 0.28
                     and abs(nxt.pitch - start_n.pitch) <= 1
                     and nxt.pitch != run[-1].pitch
@@ -135,19 +135,29 @@ def cleanup_notes(
                     break
             pitches_in_run = {r.pitch for r in run}
             if len(run) >= 4 and len(pitches_in_run) == 2:
-                # Pick the pitch with greater total duration (tie-break: initial pitch)
                 dur_by_pitch: dict[int, float] = {}
+                count_by_pitch: dict[int, int] = {}
+                conf_by_pitch: dict[int, float] = {}
                 for r in run:
                     dur_by_pitch[r.pitch] = dur_by_pitch.get(r.pitch, 0.0) + r.duration_sec
-                main_pitch = max(dur_by_pitch, key=lambda p: (dur_by_pitch[p], p == start_n.pitch))
-                collapsed.append(
-                    RawNote(
-                        pitch=main_pitch,
-                        start_sec=run[0].start_sec,
-                        end_sec=max(r.end_sec for r in run),
-                        confidence=max(r.confidence for r in run),
+                    count_by_pitch[r.pitch] = count_by_pitch.get(r.pitch, 0) + 1
+                    conf_by_pitch[r.pitch] = max(conf_by_pitch.get(r.pitch, 0.0), r.confidence)
+                avg_durs = sorted(dur_by_pitch[p] / count_by_pitch[p] for p in pitches_in_run)
+                confs = sorted(conf_by_pitch.values())
+                # Only collapse when one pitch is clearly secondary (vibrato wobble), not deliberate equal trills
+                is_vibrato_wobble = (avg_durs[1] >= avg_durs[0] * 1.25) or (confs[1] - confs[0] >= 0.08)
+                if is_vibrato_wobble:
+                    main_pitch = max(dur_by_pitch, key=lambda p: (dur_by_pitch[p], p == start_n.pitch))
+                    collapsed.append(
+                        RawNote(
+                            pitch=main_pitch,
+                            start_sec=run[0].start_sec,
+                            end_sec=max(r.end_sec for r in run),
+                            confidence=max(r.confidence for r in run),
+                        )
                     )
-                )
+                else:
+                    collapsed.extend(run)
                 idx = j
                 continue
         collapsed.append(start_n)

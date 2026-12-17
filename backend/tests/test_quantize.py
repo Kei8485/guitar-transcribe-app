@@ -116,3 +116,44 @@ def test_align_notes_to_bar_sync_points_tracks_tempo_drift():
                 break
             pos += dq[bt.duration] * (1.5 if bt.dotted else 1.0)
         assert first_note_beat is not None and abs(first_note_beat - 0.0) <= 0.01
+
+
+def test_quantize_emits_tied_notes_for_compound_duration():
+    # 120 BPM => 16th slot = 0.125s. 5 slots = 0.625s, 7 slots = 0.875s.
+    notes = [
+        RawNote(pitch=64, start_sec=0.0, end_sec=0.625, confidence=0.9),
+        RawNote(pitch=67, start_sec=1.0, end_sec=1.875, confidence=0.9),
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4))
+    assert len(bars) == 1
+    note_beats = [b for b in bars[0].beats if not b.rest and b.notes]
+    # 5 slots -> quarter(4) + 16th(1, tie=True); 7 slots -> dotted quarter(6) + 16th(1, tie=True)
+    tied_beats = [b for b in note_beats if all(n.tie for n in b.notes)]
+    assert len(tied_beats) == 2
+    sounding_slots = sum(_beat_slots(b.duration, b.dotted) for b in note_beats)
+    assert sounding_slots == 12
+
+
+def test_quantize_carries_tied_sustain_across_barline():
+    # 120 BPM => bar = 2.0s, slot 14 = 1.75s. 5 slots = 0.625s -> 2 slots in bar 0, 3 slots in bar 1.
+    notes = [RawNote(pitch=64, start_sec=1.75, end_sec=2.375, confidence=0.9)]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4))
+    assert len(bars) == 2
+    bar1_note_beats = [b for b in bars[1].beats if not b.rest and b.notes]
+    assert len(bar1_note_beats) == 1
+    assert _beat_slots(bar1_note_beats[0].duration, bar1_note_beats[0].dotted) == 3
+    assert all(n.tie for n in bar1_note_beats[0].notes)
+
+
+def test_quantize_tracks_per_pitch_sustain_in_mixed_chord_across_barline():
+    # 120 BPM => bar 0 ends at 2.0s. C4(60) ends at 2.0s (2 slots), E4(64) sustains to 2.375s (5 slots -> 3 in bar 1).
+    notes = [
+        RawNote(pitch=60, start_sec=1.75, end_sec=2.00, confidence=0.9),
+        RawNote(pitch=64, start_sec=1.75, end_sec=2.375, confidence=0.9),
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4))
+    assert len(bars) == 2
+    bar1_note_beats = [b for b in bars[1].beats if not b.rest and b.notes]
+    assert len(bar1_note_beats) == 1
+    assert [n.pitch for n in bar1_note_beats[0].notes] == [64]
+    assert bar1_note_beats[0].notes[0].tie is True

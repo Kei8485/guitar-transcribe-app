@@ -46,3 +46,16 @@ def test_split_solo_guitar_ignores_sparse_octave_echoes():
     lead, rhythm = split_lead_rhythm(notes)
     assert rhythm == []
     assert any(n.pitch == 47 for n in lead)
+
+
+def test_split_solo_guitar_preserves_double_stops():
+    notes = [
+        RawNote(pitch=60, start_sec=0.00, end_sec=0.30, confidence=0.9),
+        RawNote(pitch=64, start_sec=0.03, end_sec=0.30, confidence=0.9),
+        RawNote(pitch=67, start_sec=0.50, end_sec=0.80, confidence=0.9),
+        RawNote(pitch=69, start_sec=1.00, end_sec=1.30, confidence=0.9),
+        RawNote(pitch=72, start_sec=1.50, end_sec=1.80, confidence=0.9),
+    ]
+    lead, rhythm = split_lead_rhythm(notes)
+    assert rhythm == []
+    assert [n.pitch for n in lead] == [60, 64, 67, 69, 72]

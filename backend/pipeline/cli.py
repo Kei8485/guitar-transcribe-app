@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 from pipeline.cleanup import cleanup_notes
-from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, detect_tuning
+from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, FretMode, detect_tuning
 from pipeline.key import detect_key
 from pipeline.modes import split_lead_rhythm
 from pipeline.quantize import (
@@ -37,9 +37,15 @@ def build_score_from_notes(
     capo: int = 0,
     time_signature: tuple[int, int] = (4, 4),
     fret_assigner: FretAssigner | None = None,
+    fret_mode: FretMode = "adaptive",
+    anchor_fret: int | None = None,
     sync_bars: bool = False,
 ) -> Score:
     """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
+    if anchor_fret is not None and not (0 <= anchor_fret <= 20):
+        raise ValueError("anchor_fret must be between 0 and 20.")
+    if fret_mode == "position_lock" and anchor_fret is None:
+        raise ValueError("anchor_fret is required when fret_mode='position_lock'.")
     if tuning_preset == "auto":
         # Pre-clean noise/glitches before tuning detection so stray <50ms or sub-bass artifacts don't skew it
         pre_cleaned = cleanup_notes(raw_notes, min_pitch=max(24, 36 + capo))
@@ -81,8 +87,12 @@ def build_score_from_notes(
     )
     total_bars = len(lead_bars)
 
-    lead_assigner = fret_assigner or DpFretAssigner(prefer_closed_position=True)
-    rhythm_assigner = fret_assigner or DpFretAssigner(prefer_closed_position=False)
+    lead_assigner = fret_assigner or DpFretAssigner(
+        prefer_closed_position=(fret_mode != "beginner"),
+        mode=fret_mode,
+        anchor_fret=anchor_fret,
+    )
+    rhythm_assigner = fret_assigner or DpFretAssigner(prefer_closed_position=False, mode="beginner")
     lead_bars = lead_assigner.assign(lead_bars, tuning, capo=capo)
 
     tracks = [Track(name="Lead", instrument=29, bars=lead_bars)]
@@ -145,6 +155,8 @@ def transcribe_file_to_score(
     tuning_preset: str = "auto",
     capo: int = 0,
     backend: TranscriberBackend = "auto",
+    fret_mode: FretMode = "adaptive",
+    anchor_fret: int | None = None,
     transcriber: Callable[[Path], list[RawNote]] | None = None,
 ) -> Score:
     if transcriber is not None:
@@ -156,6 +168,8 @@ def transcribe_file_to_score(
             bpm=resolved_bpm,
             tuning_preset=tuning_preset,
             capo=capo,
+            fret_mode=fret_mode,
+            anchor_fret=anchor_fret,
         )
 
     raw_notes = transcribe_audio(audio_path, backend=backend)
@@ -180,6 +194,8 @@ def transcribe_file_to_score(
         offset_sec=resolved_offset,
         tuning_preset=tuning_preset,
         capo=capo,
+        fret_mode=fret_mode,
+        anchor_fret=anchor_fret,
         sync_bars=should_sync,
     )
 
@@ -203,6 +219,18 @@ def main() -> None:
         default="auto",
         help="Transcription model backend (default: auto -> YourMT3+ > guitar_fl > basic_pitch)",
     )
+    parser.add_argument(
+        "--fret-mode",
+        choices=["adaptive", "legato", "beginner", "position_lock"],
+        default="adaptive",
+        help="Fret assignment strategy for Lead track (default: adaptive)",
+    )
+    parser.add_argument(
+        "--anchor-fret",
+        type=int,
+        default=None,
+        help="Anchor fret (0-20) when --fret-mode position_lock is used",
+    )
     args = parser.parse_args()
 
     score = transcribe_file_to_score(
@@ -212,6 +240,8 @@ def main() -> None:
         tuning_preset=args.tuning,
         capo=args.capo,
         backend=args.model,
+        fret_mode=args.fret_mode,
+        anchor_fret=args.anchor_fret,
     )
 
     out_path = args.out or args.audio.with_suffix(".score.json")

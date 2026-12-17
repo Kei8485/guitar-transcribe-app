@@ -58,3 +58,16 @@ def test_cleanup_collapses_vibrato_semitone_oscillations():
     assert out[0].pitch == 74
     assert out[0].start_sec == 1.00
     assert out[0].end_sec == 1.78
+
+
+def test_cleanup_preserves_confident_chromatic_and_trill_runs():
+    # 5 zero-gap alternating notes at equal duration and 0.9 confidence must NOT collapse
+    notes = [
+        RawNote(pitch=60, start_sec=0.00, end_sec=0.18, confidence=0.9),
+        RawNote(pitch=61, start_sec=0.18, end_sec=0.36, confidence=0.9),
+        RawNote(pitch=60, start_sec=0.36, end_sec=0.54, confidence=0.9),
+        RawNote(pitch=61, start_sec=0.54, end_sec=0.72, confidence=0.9),
+        RawNote(pitch=60, start_sec=0.72, end_sec=0.90, confidence=0.9),
+    ]
+    out = cleanup_notes(notes)
+    assert [n.pitch for n in out] == [60, 61, 60, 61, 60]

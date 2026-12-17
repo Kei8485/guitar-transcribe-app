@@ -91,3 +91,52 @@ def test_dp_fret_assigner_keeps_lead_arpeggio_out_of_open_strings():
     frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
     assert all(f >= 1 for f in frets), f"Expected zero open strings in lead arpeggio, got {frets}"
     assert sum(1 for f in frets if f >= 5) >= 7, f"Expected mid-neck box (>=5), got {frets}"
+
+
+def test_dp_fret_assigner_preserves_ties_and_supports_position_lock():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Sustained 5-slot C3(48) followed by D3(50), E3(52)
+    notes = [
+        RawNote(pitch=48, start_sec=0.0, end_sec=0.625, confidence=0.9),
+        RawNote(pitch=50, start_sec=0.625, end_sec=0.75, confidence=0.9),
+        RawNote(pitch=52, start_sec=0.75, end_sec=0.875, confidence=0.9),
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    assigned = DpFretAssigner(mode="position_lock", anchor_fret=8).assign(bars, standard, capo=0)
+    note_beats = [b for b in assigned[0].beats if not b.rest and b.notes]
+    # First two beats are tied C3; must share exact same (string, fret) and keep tie=True
+    n0 = note_beats[0].notes[0]
+    n1 = note_beats[1].notes[0]
+    assert (n0.string, n0.fret) == (n1.string, n1.fret) == (6, 8)
+    assert n1.tie is True
+    assert [(b.notes[0].string, b.notes[0].fret) for b in note_beats[2:]] == [(6, 10), (6, 12)]
+
+
+def test_dp_fret_assigner_preserves_partial_chord_tie_position():
+    from pipeline.score import Bar, Beat, Note
+
+    standard = [40, 45, 50, 55, 59, 64]
+    # [46, 59] followed by [59 tied]: 59 must keep its exact (string, fret)
+    bars = [
+        Bar(
+            beats=[
+                Beat(
+                    duration=2,
+                    notes=[
+                        Note(id="a", string=1, fret=0, pitch=46, confidence=0.9),
+                        Note(id="b", string=1, fret=0, pitch=59, confidence=0.9),
+                    ],
+                ),
+                Beat(
+                    duration=2,
+                    notes=[
+                        Note(id="c", string=1, fret=0, pitch=59, confidence=0.9, tie=True),
+                    ],
+                ),
+            ]
+        )
+    ]
+    assigned = DpFretAssigner().assign(bars, standard, capo=0)
+    b0_59 = next(n for n in assigned[0].beats[0].notes if n.pitch == 59)
+    b1_59 = assigned[0].beats[1].notes[0]
+    assert (b0_59.string, b0_59.fret) == (b1_59.string, b1_59.fret)

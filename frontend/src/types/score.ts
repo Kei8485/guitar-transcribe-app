@@ -12,6 +12,7 @@ export type Note = {
   pitch: number;
   confidence: number;
   /** Optional guitar articulations rendered by alphaTab */
+  tie?: boolean;
   hammerOn?: boolean; // AlphaTex 'h' (renders H or P automatically based on next note)
   slide?: 'legato' | 'shift';
   bend?: 2 | 4; // 2 = 1/2 step, 4 = full step

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from itertools import product
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pipeline.score import Bar, Note, RawNote
+
+FretMode = Literal["adaptive", "legato", "beginner", "position_lock"]
 
 COMMON_TUNINGS: list[tuple[str, list[int]]] = [
     ("Standard (E A D G B E)", [40, 45, 50, 55, 59, 64]),
@@ -110,18 +112,33 @@ def _fingering_center(combo: tuple[tuple[int, int], ...]) -> float:
     return sum(fretted) / len(fretted)
 
 
-def _local_cost(combo: tuple[tuple[int, int], ...], *, prefer_closed_position: bool = True) -> float:
+def _local_cost(
+    combo: tuple[tuple[int, int], ...],
+    *,
+    prefer_closed_position: bool = True,
+    mode: FretMode = "adaptive",
+    anchor_fret: int | None = None,
+) -> float:
     frets = [f for _, f in combo]
     fretted = [f for f in frets if f > 0]
     span = (max(fretted) - min(fretted)) if len(fretted) >= 2 else 0
-    if prefer_closed_position:
-        # Lead lines prefer closed 4-fret boxes over open strings & open-position cowboy chords
+
+    if mode == "beginner" or not prefer_closed_position:
+        open_pen = 0.0
+        zone_pen = (sum(fretted) / len(fretted)) * (0.12 if mode == "beginner" else 0.06) if fretted else 0.0
+    elif mode == "position_lock" and anchor_fret is not None:
+        open_pen = sum(1.8 for f in frets if f == 0)
+        hi = anchor_fret + 4
+        zone_pen = (
+            sum((anchor_fret - f) * 0.45 for f in fretted if f < anchor_fret)
+            + sum((f - hi) * 0.45 for f in fretted if f > hi)
+        ) / max(1, len(fretted))
+    else:
+        # adaptive / legato: avoid open-string teleports and 1-3 cowboy frets on Lead,
+        # with ZERO penalty against upper-neck positions (frets >= 4)
         open_pen = sum(1.8 for f in frets if f == 0)
         zone_pen = sum((4 - f) * 0.14 for f in fretted if f < 4) / max(1, len(fretted))
-        zone_pen += sum((f - 8) * 0.10 for f in fretted if f > 8) / max(1, len(fretted))
-    else:
-        open_pen = 0.0
-        zone_pen = (sum(fretted) / len(fretted)) * 0.06 if fretted else 0.0
+
     # Gentle preference against extreme frets > 19 when lower options exist
     high_fret_pen = sum(max(0, f - 19) * 0.35 for f in fretted)
     # Discourage high frets on thick wound strings (E/A > 12, D > 14) when thinner strings exist
@@ -139,8 +156,16 @@ def _local_cost(combo: tuple[tuple[int, int], ...], *, prefer_closed_position: b
 class DpFretAssigner:
     """Viterbi / Dynamic Programming solver for ergonomic guitar string/fret assignment."""
 
-    def __init__(self, *, prefer_closed_position: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        prefer_closed_position: bool = True,
+        mode: FretMode = "adaptive",
+        anchor_fret: int | None = None,
+    ) -> None:
         self.prefer_closed_position = prefer_closed_position
+        self.mode: FretMode = mode
+        self.anchor_fret = anchor_fret
 
     def assign(
         self,
@@ -149,8 +174,12 @@ class DpFretAssigner:
         capo: int = 0,
         *,
         prefer_closed_position: bool | None = None,
+        mode: FretMode | None = None,
+        anchor_fret: int | None = None,
     ) -> list[Bar]:
         closed_pos = self.prefer_closed_position if prefer_closed_position is None else prefer_closed_position
+        active_mode = self.mode if mode is None else mode
+        lock_fret = self.anchor_fret if anchor_fret is None else anchor_fret
         beat_refs: list[tuple[int, int, list[Note]]] = []
         beat_options: list[list[tuple[tuple[int, int], ...]]] = []
 
@@ -187,21 +216,48 @@ class DpFretAssigner:
             return bars
 
         # Forward DP pass
-        dp_costs: list[list[float]] = [[_local_cost(c, prefer_closed_position=closed_pos) for c in beat_options[0]]]
+        dp_costs: list[list[float]] = [
+            [
+                _local_cost(c, prefer_closed_position=closed_pos, mode=active_mode, anchor_fret=lock_fret)
+                for c in beat_options[0]
+            ]
+        ]
         backptr: list[list[int]] = [[-1] * len(beat_options[0])]
 
         for t in range(1, len(beat_options)):
             prev_opts = beat_options[t - 1]
             curr_opts = beat_options[t]
+            curr_notes = beat_refs[t][2]
+            prev_notes = beat_refs[t - 1][2]
+            prev_pitch_idx = {n.pitch: idx for idx, n in enumerate(prev_notes)}
+            tied_pairs = [
+                (c_n_idx, prev_pitch_idx[n.pitch])
+                for c_n_idx, n in enumerate(curr_notes)
+                if n.tie and n.pitch in prev_pitch_idx
+            ]
+            all_notes_tied = bool(tied_pairs) and len(tied_pairs) == len(curr_notes)
             cur_costs: list[float] = []
             cur_prev: list[int] = []
 
             for c_idx, c in enumerate(curr_opts):
                 c_center = _fingering_center(c)
-                loc = _local_cost(c, prefer_closed_position=closed_pos)
+                loc = _local_cost(
+                    c, prefer_closed_position=closed_pos, mode=active_mode, anchor_fret=lock_fret
+                )
                 best_val = float("inf")
                 best_p = 0
                 for p_idx, p in enumerate(prev_opts):
+                    tie_pen = 0.0
+                    if tied_pairs:
+                        if any(c[ci] != p[pi] for ci, pi in tied_pairs):
+                            tie_pen = 1e6
+                        if all_notes_tied:
+                            val = dp_costs[t - 1][p_idx] + tie_pen
+                            if val < best_val:
+                                best_val = val
+                                best_p = p_idx
+                            continue
+
                     p_center = _fingering_center(p)
                     # Open strings are natural in low positions (<= 5) but penalize high-fret -> open teleports
                     if c_center == 0.0 and p_center == 0.0:
@@ -219,12 +275,20 @@ class DpFretAssigner:
 
                     # Discourage horizontal leaps (>=5 frets, outside a 4-fret box) on the SAME string
                     same_string_leap = 0.0
-                    if len(c) == 1 and len(p) == 1 and c[0][0] == p[0][0]:
+                    legato_bonus = 0.0
+                    if len(c) == 1 and len(p) == 1:
+                        same_str = c[0][0] == p[0][0]
                         fret_jump = abs(c[0][1] - p[0][1])
-                        if fret_jump >= 5 and c[0][1] > 0 and p[0][1] > 0:
+                        if same_str and fret_jump >= 5 and c[0][1] > 0 and p[0][1] > 0:
                             same_string_leap = fret_jump * 0.85
+                        elif active_mode == "legato":
+                            if same_str and 1 <= fret_jump <= 4 and c[0][1] > 0 and p[0][1] > 0:
+                                # Reward same-string hammer-on / pull-off runs (e.g. 8-10-12)
+                                legato_bonus = -0.75
+                            elif not same_str and abs(curr_notes[0].pitch - prev_notes[0].pitch) <= 4:
+                                legato_bonus = 0.45
 
-                    val = dp_costs[t - 1][p_idx] + shift + same_string_leap + loc
+                    val = dp_costs[t - 1][p_idx] + tie_pen + shift + same_string_leap + legato_bonus + loc
                     if val < best_val:
                         best_val = val
                         best_p = p_idx
@@ -247,12 +311,12 @@ class DpFretAssigner:
             assigned: list[Note] = []
             for note, (s, f) in zip(notes, combo, strict=True):
                 assigned.append(
-                    Note(
-                        id=f"n-{note_counter}",
-                        string=s,
-                        fret=f,
-                        pitch=note.pitch,
-                        confidence=note.confidence,
+                    note.model_copy(
+                        update={
+                            "id": f"n-{note_counter}",
+                            "string": s,
+                            "fret": f,
+                        }
                     )
                 )
                 note_counter += 1

@@ -466,8 +466,9 @@ def quantize_to_bars(
         max_end_slot = max(max_end_slot, slot_idx + dur_slots)
         slot_buckets[slot_idx].append(n)
 
-    # On Lead tracks, don't collapse sequential fast notes (>=25ms apart) into a fake chord
+    # On Lead tracks, don't collapse sequential fast notes (>=45ms apart) into a fake chord
     if is_lead:
+        split_thresh = max(0.045, slot_sec * 0.35)
         for s in sorted(list(slot_buckets.keys())):
             bucket = sorted(slot_buckets[s], key=lambda x: (x.start_sec, -x.confidence))
             if len(bucket) <= 1:
@@ -475,8 +476,10 @@ def quantize_to_bars(
             head = bucket[0]
             stay: list[RawNote] = [head]
             for rn in bucket[1:]:
-                if (rn.start_sec - head.start_sec) >= 0.025 and (s + 1) not in slot_buckets and (s + 1) not in triplet_beats:
+                if (rn.start_sec - head.start_sec) >= split_thresh and (s + 1) not in slot_buckets and (s + 1) not in triplet_beats:
                     slot_buckets[s + 1].append(rn)
+                    rn_dur = max(1, round(rn.duration_sec / slot_sec))
+                    max_end_slot = max(max_end_slot, s + 1 + rn_dur)
                 elif abs(rn.pitch - head.pitch) <= 2:
                     # Drop minor 2nd / major 2nd smear inside a lead slot
                     continue
@@ -484,8 +487,56 @@ def quantize_to_bars(
                     stay.append(rn)
             slot_buckets[s] = stay
 
+    def _make_notes(deduped_notes: list[RawNote], bar_i: int, slot_i: int, part_i: int, *, tie: bool = False) -> list[Note]:
+        return [
+            Note(
+                id=f"q-{bar_i}-{slot_i}-{part_i}-{i}",
+                string=1,
+                fret=0,
+                pitch=rn.pitch,
+                confidence=round(rn.confidence, 3),
+                tie=True if tie else None,
+            )
+            for i, rn in enumerate(deduped_notes[:6])
+        ]
+
+    def _emit_segmented_span(
+        beats_out: list[Beat],
+        note_ends: list[tuple[RawNote, int]],
+        start_s: int,
+        end_s: int,
+        bar_i: int,
+        *,
+        initial_tie: bool,
+    ) -> None:
+        """Emit beats over [start_s, end_s), splitting whenever a chord member ends early."""
+        bps = sorted({end_s, *(es for _, es in note_ends if start_s < es < end_s)})
+        cur = start_s
+        for bp in bps:
+            active = [rn for rn, es in note_ends if es > cur]
+            if not active:
+                break
+            for p_idx, (dur, dotted) in enumerate(decompose_slots(bp - cur)):
+                beats_out.append(
+                    Beat(
+                        duration=dur,
+                        dotted=dotted or None,
+                        notes=_make_notes(active, bar_i, cur, p_idx, tie=(initial_tie or cur > start_s or p_idx > 0)),
+                    )
+                )
+            cur = bp
+        if cur < end_s:
+            for dur, dotted in decompose_slots(end_s - cur):
+                beats_out.append(Beat(duration=dur, dotted=dotted or None, rest=True, notes=[]))
+
+    all_event_slots = sorted(set(slot_buckets.keys()) | set(triplet_beats.keys()))
+    next_global_map = {
+        all_event_slots[i]: (all_event_slots[i + 1] if i + 1 < len(all_event_slots) else None)
+        for i in range(len(all_event_slots))
+    }
     num_bars = max(total_bars or 0, math.ceil(max(1, max_end_slot) / slots_per_bar))
     bars: list[Bar] = []
+    carry_items: list[tuple[RawNote, int]] = []
 
     for bar_idx in range(num_bars):
         bar_start = bar_idx * slots_per_bar
@@ -493,7 +544,14 @@ def quantize_to_bars(
 
         active_slots = sorted(s for s in slot_buckets if bar_start <= s < bar_end)
         bar_triplets = sorted(q for q in triplet_beats if bar_start <= q < bar_end)
-        if not active_slots and not bar_triplets:
+
+        # Merge normal slots and triplet quarter-beats chronologically
+        events: list[tuple[int, str]] = [(s, "slot") for s in active_slots] + [
+            (q, "triplet") for q in bar_triplets
+        ]
+        events.sort(key=lambda x: x[0])
+
+        if not events and not carry_items:
             bars.append(
                 Bar(
                     beats=[
@@ -507,11 +565,17 @@ def quantize_to_bars(
         beats: list[Beat] = []
         cursor = bar_start
 
-        # Merge normal slots and triplet quarter-beats chronologically
-        events: list[tuple[int, str]] = [(s, "slot") for s in active_slots] + [
-            (q, "triplet") for q in bar_triplets
-        ]
-        events.sort(key=lambda x: x[0])
+        if carry_items:
+            first_ev = events[0][0] if events else bar_end
+            max_carry_end = max(es for _, es in carry_items)
+            emit_end = min(max_carry_end, first_ev, bar_end)
+            if emit_end > cursor:
+                _emit_segmented_span(beats, carry_items, cursor, emit_end, bar_idx, initial_tie=True)
+                cursor = emit_end
+            if events:
+                carry_items = []
+            else:
+                carry_items = [(rn, es) for rn, es in carry_items if es > bar_end]
 
         for ev_idx, (s, kind) in enumerate(events):
             if s < cursor:
@@ -526,38 +590,34 @@ def quantize_to_bars(
                 cursor = s + 4
                 continue
 
-            next_onset = events[ev_idx + 1][0] if ev_idx + 1 < len(events) else bar_end
+            next_in_bar = events[ev_idx + 1][0] if ev_idx + 1 < len(events) else bar_end
+            next_global = next_global_map.get(s)
             bucket = slot_buckets[s]
             # Deduplicate identical pitches in same slot (keep highest confidence)
             by_pitch: dict[int, RawNote] = {}
             for rn in bucket:
                 if rn.pitch not in by_pitch or rn.confidence > by_pitch[rn.pitch].confidence:
                     by_pitch[rn.pitch] = rn
-            deduped = sorted(by_pitch.values(), key=lambda x: x.pitch)
+            deduped = sorted(by_pitch.values(), key=lambda x: x.pitch)[:6]
 
-            desired_slots = max(1, round(max(r.duration_sec for r in deduped) / slot_sec))
-            span_slots = min(next_onset - s, max(1, desired_slots))
-            if span_slots < next_onset - s and (next_onset - s) <= 4:
-                # Sustain to next beat if short gap (< quarter), avoids tiny clutter rests
-                span_slots = next_onset - s
+            note_ends: list[tuple[RawNote, int]] = []
+            for rn in deduped:
+                desired = max(1, round(rn.duration_sec / slot_sec))
+                if next_global is not None:
+                    span = min(desired, next_global - s)
+                    if span < next_global - s and (next_global - s) <= 4:
+                        span = next_global - s
+                else:
+                    span = desired
+                note_ends.append((rn, s + max(1, span)))
 
-            dur_parts = decompose_slots(span_slots)
-            # Emit primary note beat on first part; pad remainder with rests if shorter than next_onset
-            first_dur, first_dotted = dur_parts[0]
-            placeholder_notes = [
-                Note(
-                    id=f"q-{bar_idx}-{s}-{i}",
-                    string=1,
-                    fret=0,
-                    pitch=rn.pitch,
-                    confidence=round(rn.confidence, 3),
-                )
-                for i, rn in enumerate(deduped[:6])
-            ]
-            beats.append(Beat(duration=first_dur, dotted=first_dotted or None, notes=placeholder_notes))
+            max_end_here = max(es for _, es in note_ends)
+            emit_end = min(next_in_bar, max_end_here)
+            _emit_segmented_span(beats, note_ends, s, emit_end, bar_idx, initial_tie=False)
+            cursor = emit_end
 
-            consumed = next(sz for sz, d, dt in DURATION_SPECS if d == first_dur and dt == first_dotted)
-            cursor = s + consumed
+            if ev_idx == len(events) - 1 and max_end_here > bar_end:
+                carry_items = [(rn, es) for rn, es in note_ends if es > bar_end]
 
         if cursor < bar_end:
             for dur, dotted in decompose_slots(bar_end - cursor):

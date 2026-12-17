@@ -43,6 +43,9 @@ export function TransportBar({ onPlayPause, onStop, onToggleLoop }: TransportBar
     setSpeed,
     synthVolume,
     setSynthVolume,
+    audioSource,
+    audioUrls,
+    setAudioSource,
     isLooping,
     hasCustomLoopRange,
     showScale,
@@ -442,17 +445,52 @@ export function TransportBar({ onPlayPause, onStop, onToggleLoop }: TransportBar
         {/* Right: Audio source + Synth Volume + Scale + Fretboard */}
         <div className="flex items-center gap-2">
           <div className="relative" ref={synthMenuRef}>
-            <div
-              className="hidden lg:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs"
-              title="Original & Guitar-only audio sync arrives in Phase 4"
-            >
-              <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Original</span>
-              <span className="px-2 py-0.5 text-[#64748b] cursor-not-allowed">Guitar</span>
+            <div className="hidden lg:flex items-center bg-[#121417] border border-[#323845] rounded-md p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setSynthOpen((o) => !o)}
-                className="px-2.5 py-0.5 rounded-[4px] bg-[#22262e] hover:bg-[#2a303a] text-[#f3f4f6] font-medium flex items-center gap-1.5 border border-[#3c4352] cursor-pointer transition-colors"
-                title="Adjust Synth volume"
+                disabled={!audioUrls.original}
+                onClick={() => setAudioSource('original')}
+                title={audioUrls.original ? 'Play original mix synced to tab' : 'Available for uploaded songs'}
+                className={`px-2 py-0.5 rounded-[4px] transition-colors ${
+                  !audioUrls.original
+                    ? 'text-[#64748b] cursor-not-allowed'
+                    : audioSource === 'original'
+                      ? 'bg-[#22262e] text-[#f3f4f6] font-medium border border-[#3c4352] cursor-pointer'
+                      : 'text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer'
+                }`}
+              >
+                Original
+              </button>
+              <button
+                type="button"
+                disabled={!audioUrls.guitar}
+                onClick={() => setAudioSource('guitar')}
+                title={audioUrls.guitar ? 'Play isolated guitar stem synced to tab' : 'Available for uploaded songs'}
+                className={`px-2 py-0.5 rounded-[4px] transition-colors ${
+                  !audioUrls.guitar
+                    ? 'text-[#64748b] cursor-not-allowed'
+                    : audioSource === 'guitar'
+                      ? 'bg-[#22262e] text-[#f3f4f6] font-medium border border-[#3c4352] cursor-pointer'
+                      : 'text-[#94a3b8] hover:text-[#f3f4f6] cursor-pointer'
+                }`}
+              >
+                Guitar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (audioSource !== 'synth') {
+                    setAudioSource('synth');
+                  } else {
+                    setSynthOpen((o) => !o);
+                  }
+                }}
+                className={`px-2.5 py-0.5 rounded-[4px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  audioSource === 'synth'
+                    ? 'bg-[#22262e] hover:bg-[#2a303a] text-[#f3f4f6] font-medium border border-[#3c4352]'
+                    : 'text-[#94a3b8] hover:text-[#f3f4f6]'
+                }`}
+                title="Switch to Synth or adjust Synth volume"
               >
                 {synthVolume === 0 ? (
                   <VolumeX className="w-3.5 h-3.5 text-[#94a3b8]" />

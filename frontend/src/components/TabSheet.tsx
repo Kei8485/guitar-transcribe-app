@@ -155,6 +155,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   const lastFiredBeatRef = useRef<number>(-1);
   const lastRawTickRef = useRef<number>(0);
   const lastSyncWallMsRef = useRef<number>(0);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const countInTimerRef = useRef<number | null>(null);
   const [secondaryReady, setSecondaryReady] = useState(false);
 
@@ -164,6 +165,9 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     fretboardTrack,
     speed,
     synthVolume,
+    audioSource,
+    audioUrls,
+    currentTimeMs,
     isPlaying,
     isLooping,
     isScoreRendering,
@@ -449,8 +453,76 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   }, [speed]);
 
   useEffect(() => {
-    if (primaryApiRef.current) primaryApiRef.current.masterVolume = synthVolume;
-  }, [synthVolume]);
+    if (primaryApiRef.current) {
+      primaryApiRef.current.masterVolume = audioSource === 'synth' ? synthVolume : 0;
+    }
+  }, [synthVolume, audioSource]);
+
+  // Sync HTML5 <audio> playback for Original / Guitar Only stem modes using score.syncPoints
+  useEffect(() => {
+    const activeUrl =
+      audioSource === 'original'
+        ? audioUrls.original
+        : audioSource === 'guitar'
+          ? audioUrls.guitar
+          : undefined;
+
+    if (!activeUrl) {
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+      }
+      return;
+    }
+
+    if (!audioElRef.current) {
+      audioElRef.current = new Audio();
+    }
+    const audio = audioElRef.current;
+    const resolvedSrc = new URL(activeUrl, window.location.href).href;
+    if (audio.src !== resolvedSrc) {
+      audio.src = activeUrl;
+    }
+    audio.volume = synthVolume;
+
+    const barSec =
+      (60 / Math.max(20, score.tempo.bpm)) *
+      score.timeSignature[0] *
+      (4 / Math.max(1, score.timeSignature[1]));
+    // Derive unscaled score seconds from alphaTab MIDI ticks (960 ticks/quarter) so 0.5x/1.5x speed stays synced
+    const scoreSec = (lastRawTickRef.current / 960) * (60 / Math.max(20, score.tempo.bpm));
+    const pts = score.syncPoints;
+    const baseOffset = pts.length > 0 && pts[0].timeSec === 0 ? score.tempo.offsetSec : 0;
+    let targetSec = scoreSec + score.tempo.offsetSec;
+    let localRateScale = 1;
+    if (pts.length >= 2) {
+      const barFloat = scoreSec / Math.max(0.05, barSec);
+      const idx = Math.min(pts.length - 2, Math.max(0, Math.floor(barFloat)));
+      const frac = barFloat - idx;
+      const segDur = Math.max(0.05, pts[idx + 1].timeSec - pts[idx].timeSec);
+      targetSec = baseOffset + pts[idx].timeSec + frac * segDur;
+      localRateScale = Math.max(0.5, Math.min(2.0, segDur / Math.max(0.05, barSec)));
+    } else if (pts.length === 1) {
+      targetSec = baseOffset + pts[0].timeSec + scoreSec;
+    }
+
+    audio.playbackRate = Math.max(0.25, Math.min(2.5, speed * localRateScale));
+
+    if (Math.abs(audio.currentTime - targetSec) > 0.14) {
+      audio.currentTime = Math.max(0, targetSec);
+    }
+
+    if (isPlaying && audio.paused) {
+      void audio.play().catch(() => {});
+    } else if (!isPlaying && !audio.paused) {
+      audio.pause();
+    }
+  }, [audioSource, audioUrls, isPlaying, speed, synthVolume, currentTimeMs, score]);
+
+  useEffect(() => {
+    return () => {
+      audioElRef.current?.pause();
+    };
+  }, []);
 
   useEffect(() => {
     if (primaryApiRef.current) primaryApiRef.current.isLooping = isLooping;

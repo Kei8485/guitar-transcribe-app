@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import shutil
+import tempfile
 from typing import Callable
 
+from pipeline.beats import BeatTrackResult, track_beats, warp_notes_to_downbeats
 from pipeline.cleanup import cleanup_notes
 from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, FretMode, detect_tuning
 from pipeline.key import detect_key
@@ -16,6 +19,7 @@ from pipeline.quantize import (
     refine_tempo_and_offset,
 )
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
+from pipeline.separate import SeparationResult, separate_guitar_stem
 from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
 
 TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
@@ -40,6 +44,7 @@ def build_score_from_notes(
     fret_mode: FretMode = "adaptive",
     anchor_fret: int | None = None,
     sync_bars: bool = False,
+    beat_track: BeatTrackResult | None = None,
 ) -> Score:
     """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
     if anchor_fret is not None and not (0 <= anchor_fret <= 20):
@@ -70,6 +75,12 @@ def build_score_from_notes(
             cleaned, grid_offset, bar_sync_points = align_notes_to_bar_sync_points(
                 cleaned, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
             )
+    elif beat_track is not None and beat_track.downbeats:
+        detected_bpm = beat_track.bpm
+        time_signature = beat_track.time_signature
+        cleaned, grid_offset, bar_sync_points = warp_notes_to_downbeats(
+            cleaned, beat_track.downbeats, detected_bpm, time_signature=time_signature
+        )
     else:
         rough_bpm = estimate_bpm(cleaned)
         detected_bpm, auto_offset = refine_tempo_and_offset(
@@ -157,9 +168,15 @@ def transcribe_file_to_score(
     backend: TranscriberBackend = "auto",
     fret_mode: FretMode = "adaptive",
     anchor_fret: int | None = None,
+    skip_separation: bool = False,
+    allow_no_guitar: bool = False,
+    use_beat_this: bool = True,
+    stems_dir: Path | None = None,
     transcriber: Callable[[Path], list[RawNote]] | None = None,
+    separator: Callable[[Path, Path], SeparationResult] | None = None,
+    beat_tracker: Callable[[Path], BeatTrackResult] | None = None,
 ) -> Score:
-    if transcriber is not None:
+    if transcriber is not None and separator is None and beat_tracker is None:
         raw_notes = transcriber(audio_path)
         resolved_bpm = bpm
         return build_score_from_notes(
@@ -172,13 +189,61 @@ def transcribe_file_to_score(
             anchor_fret=anchor_fret,
         )
 
-    raw_notes = transcribe_audio(audio_path, backend=backend)
+    tmp_dir: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        # Stage 1: Separate guitar stem (BS-Roformer-SW) unless skipped
+        transcription_audio = audio_path
+        if not skip_separation:
+            if stems_dir is not None:
+                stem_out_dir = stems_dir
+                stem_out_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                tmp_dir = tempfile.TemporaryDirectory(prefix="guitar_stem_")
+                stem_out_dir = Path(tmp_dir.name)
+            if separator is not None:
+                sep_res = separator(audio_path, stem_out_dir)
+            else:
+                sep_res = separate_guitar_stem(audio_path, stem_out_dir, allow_no_guitar=allow_no_guitar)
+            transcription_audio = sep_res.guitar_stem
+            if stems_dir is not None and transcription_audio.parent != stems_dir:
+                dest = stems_dir / transcription_audio.name
+                shutil.copy2(transcription_audio, dest)
+                transcription_audio = dest
+
+        # Stage 2: Neural beat & downbeat tracking on the original full mix
+        beat_res: BeatTrackResult | None = None
+        if bpm is None and use_beat_this:
+            if beat_tracker is not None:
+                beat_res = beat_tracker(audio_path)
+            else:
+                try:
+                    beat_res = track_beats(audio_path)
+                except Exception:
+                    beat_res = None
+
+        # Stage 3: Transcribe guitar stem
+        raw_notes = (
+            transcriber(transcription_audio)
+            if transcriber is not None
+            else transcribe_audio(transcription_audio, backend=backend)
+        )
+
+        rough_bpm: float | None = None
+        if bpm is None and (beat_res is None or not beat_res.downbeats):
+            rough_bpm = estimate_audio_tempo(transcription_audio)
+    finally:
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
     if bpm is not None:
         resolved_bpm = bpm
         resolved_offset = None
         should_sync = False
+    elif beat_res is not None and beat_res.downbeats:
+        resolved_bpm = None
+        resolved_offset = None
+        should_sync = False
     else:
-        rough_bpm = estimate_audio_tempo(audio_path)
         if rough_bpm is not None:
             pre_cleaned = cleanup_notes(raw_notes)
             resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
@@ -187,6 +252,7 @@ def transcribe_file_to_score(
             resolved_bpm = None
             resolved_offset = None
             should_sync = True
+
     return build_score_from_notes(
         raw_notes,
         title=title or audio_path.stem,
@@ -197,6 +263,7 @@ def transcribe_file_to_score(
         fret_mode=fret_mode,
         anchor_fret=anchor_fret,
         sync_bars=should_sync,
+        beat_track=beat_res,
     )
 
 
@@ -231,6 +298,27 @@ def main() -> None:
         default=None,
         help="Anchor fret (0-20) when --fret-mode position_lock is used",
     )
+    parser.add_argument(
+        "--skip-separation",
+        action="store_true",
+        help="Skip BS-Roformer-SW guitar separation (use for clean solo guitar audio)",
+    )
+    parser.add_argument(
+        "--allow-no-guitar",
+        action="store_true",
+        help="Transcribe even if the separated guitar stem fails the RMS presence check",
+    )
+    parser.add_argument(
+        "--no-beat-this",
+        action="store_true",
+        help="Disable beat_this neural beat tracking and fall back to onset tempo estimation",
+    )
+    parser.add_argument(
+        "--stems-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to keep the separated guitar stem WAV",
+    )
     args = parser.parse_args()
 
     score = transcribe_file_to_score(
@@ -242,6 +330,10 @@ def main() -> None:
         backend=args.model,
         fret_mode=args.fret_mode,
         anchor_fret=args.anchor_fret,
+        skip_separation=args.skip_separation,
+        allow_no_guitar=args.allow_no_guitar,
+        use_beat_this=not args.no_beat_this,
+        stems_dir=args.stems_dir,
     )
 
     out_path = args.out or args.audio.with_suffix(".score.json")

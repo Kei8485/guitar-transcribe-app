@@ -12,3 +12,5 @@ torchlibrosa>=0.1.0
 matplotlib>=3.9.0
 piano-transcription-inference @ git+https://github.com/xavriley/piano_transcription_inference.git
 hf-midi-transcription @ git+https://github.com/xavriley/hf_midi_transcription.git
+audio-separator>=0.49.0
+beat-this @ git+https://github.com/CPJKU/beat_this.git

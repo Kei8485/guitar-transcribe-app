@@ -9,6 +9,9 @@ export type FretNoteMarker = {
   track?: 'Lead' | 'Rhythm';
 };
 
+export type AudioSource = 'synth' | 'original' | 'guitar';
+export type AudioUrls = { original?: string; guitar?: string };
+
 type PlayerState = {
   score: Score;
   trackView: TrackViewMode;
@@ -20,6 +23,8 @@ type PlayerState = {
   durationMs: number;
   speed: number;
   synthVolume: number; // 0..1
+  audioSource: AudioSource;
+  audioUrls: AudioUrls;
   isLooping: boolean;
   hasCustomLoopRange: boolean;
   currentBarIndex: number;
@@ -51,6 +56,8 @@ type PlayerState = {
   setTime: (currentMs: number, durationMs: number) => void;
   setSpeed: (speed: number) => void;
   setSynthVolume: (volume: number) => void;
+  setAudioSource: (source: AudioSource) => void;
+  setAudioUrls: (urls: AudioUrls) => void;
   setIsLooping: (looping: boolean) => void;
   setHasCustomLoopRange: (has: boolean) => void;
   setCurrentBarIndex: (barIndex: number) => void;
@@ -71,7 +78,7 @@ type PlayerState = {
   setCountInEnabled: (enabled: boolean) => void;
   setCountInBeat: (beat: number | null) => void;
   setCurrentBeatInBar: (beat: number) => void;
-  loadScore: (score: Score) => void;
+  loadScore: (score: Score, audioUrls?: AudioUrls) => void;
   resetDemoScore: () => void;
 };
 
@@ -86,6 +93,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   durationMs: 0,
   speed: 1,
   synthVolume: 0.75,
+  audioSource: 'synth',
+  audioUrls: {},
   isLooping: false,
   hasCustomLoopRange: false,
   currentBarIndex: 0,
@@ -118,6 +127,17 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setTime: (currentTimeMs, durationMs) => set({ currentTimeMs, durationMs }),
   setSpeed: (speed) => set({ speed: Math.max(0.25, Math.min(1.5, Number(speed.toFixed(2)))) }),
   setSynthVolume: (synthVolume) => set({ synthVolume: Math.max(0, Math.min(1, synthVolume)) }),
+  setAudioSource: (audioSource) => set({ audioSource }),
+  setAudioUrls: (audioUrls) =>
+    set((state) => ({
+      audioUrls,
+      audioSource:
+        state.audioSource === 'original' && !audioUrls.original
+          ? 'synth'
+          : state.audioSource === 'guitar' && !audioUrls.guitar
+            ? 'synth'
+            : state.audioSource,
+    })),
   setIsLooping: (isLooping) => set({ isLooping }),
   setHasCustomLoopRange: (hasCustomLoopRange) => set({ hasCustomLoopRange }),
   setCurrentBarIndex: (currentBarIndex) =>
@@ -149,11 +169,13 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setCountInEnabled: (countInEnabled) => set({ countInEnabled }),
   setCountInBeat: (countInBeat) => set({ countInBeat }),
   setCurrentBeatInBar: (currentBeatInBar) => set({ currentBeatInBar }),
-  loadScore: (score) =>
+  loadScore: (score, audioUrls = {}) =>
     set((state) => {
       const hasRhythm = score.tracks.some((t) => t.name === 'Rhythm');
       return {
         score,
+        audioUrls,
+        audioSource: 'synth',
         trackView: hasRhythm ? state.trackView : 'lead',
         fretboardTrack: hasRhythm ? state.fretboardTrack : 'lead',
         isPlaying: false,
@@ -172,6 +194,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   resetDemoScore: () =>
     set({
       score: DEMO_SCORE,
+      audioUrls: {},
+      audioSource: 'synth',
       isPlaying: false,
       currentTimeMs: 0,
       durationMs: 0,

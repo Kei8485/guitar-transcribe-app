@@ -1,5 +1,6 @@
 from pipeline.quantize import (
     DURATION_SPECS,
+    align_notes_to_bar_sync_points,
     estimate_bpm,
     extract_phrases,
     quantize_to_bars,
@@ -79,3 +80,39 @@ def test_refine_tempo_and_offset_recovers_16th_tempo_and_keeps_first_note():
     bpm, offset = refine_tempo_and_offset(notes, initial_bpm=96.5)
     assert 74.0 <= bpm <= 78.0
     assert offset <= 0.65 + step * 0.45
+
+
+def test_align_notes_to_bar_sync_points_tracks_tempo_drift():
+    # 6 bars starting at 112 BPM and speeding up ~4% so final bar would lag constant-BPM grid
+    notes: list[RawNote] = []
+    t = 0.50
+    bar_starts_expected: list[float] = []
+    for b in range(6):
+        bar_starts_expected.append(t)
+        eighth = (60.0 / (112.0 + b * 1.4)) / 2.0
+        for step_i in range(4):
+            notes.append(
+                RawNote(
+                    pitch=57 + step_i * 2,
+                    start_sec=t + step_i * eighth,
+                    end_sec=t + step_i * eighth + eighth * 0.85,
+                    confidence=0.9,
+                )
+            )
+        t += eighth * 8.0
+
+    bpm, off = refine_tempo_and_offset(notes, initial_bpm=112.0)
+    warped, synced_off, sync_pts = align_notes_to_bar_sync_points(notes, bpm=bpm, offset_sec=off)
+    bars = quantize_to_bars(warped, bpm=bpm, offset_sec=synced_off, is_lead=True)
+    assert len(sync_pts) >= 5
+    # Verify bar 1..5 onsets snap cleanly onto beat 0.0 of each bar
+    dq = {1: 4.0, 2: 2.0, 4: 1.0, 8: 0.5, 16: 0.25, 32: 0.125}
+    for bi in range(5):
+        pos = 0.0
+        first_note_beat = None
+        for bt in bars[bi].beats:
+            if bt.notes and first_note_beat is None:
+                first_note_beat = pos
+                break
+            pos += dq[bt.duration] * (1.5 if bt.dotted else 1.0)
+        assert first_note_beat is not None and abs(first_note_beat - 0.0) <= 0.01

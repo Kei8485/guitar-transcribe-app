@@ -24,13 +24,15 @@ def detect_tuning(notes: list[RawNote], capo: int = 0) -> tuple[str, list[int]]:
         return COMMON_TUNINGS[0]
 
     reliable = [n for n in notes if n.confidence >= 0.35] or notes
-    sorted_pitches = sorted(n.pitch for n in reliable)
-    # 5th-percentile low anchor: tolerates 1-2 stray sub-octave/bass ghosts on long clips
-    low_anchor = sorted_pitches[len(sorted_pitches) // 20]
+    std_low = COMMON_TUNINGS[0][1][0] + capo
+    below_std = [n for n in reliable if n.pitch < std_low and n.duration_sec >= 0.10]
 
-    # If the 5th-percentile lowest note fits inside Standard E, keep Standard E
-    if low_anchor >= COMMON_TUNINGS[0][1][0] + capo:
+    # Only leave Standard E if a substantial share of sustained notes (>= 8% and >= 0.5s total) are below E2
+    if not below_std or (len(below_std) / len(reliable)) < 0.08 or sum(n.duration_sec for n in below_std) < 0.50:
         return COMMON_TUNINGS[0][0], list(COMMON_TUNINGS[0][1])
+
+    sorted_pitches = sorted(n.pitch for n in below_std)
+    low_anchor = sorted_pitches[len(sorted_pitches) // 10]
 
     best_name, best_tuning = COMMON_TUNINGS[0]
     best_score = float("-inf")
@@ -108,12 +110,19 @@ def _fingering_center(combo: tuple[tuple[int, int], ...]) -> float:
     return sum(fretted) / len(fretted)
 
 
-def _local_cost(combo: tuple[tuple[int, int], ...]) -> float:
+def _local_cost(combo: tuple[tuple[int, int], ...], *, prefer_closed_position: bool = True) -> float:
     frets = [f for _, f in combo]
     fretted = [f for f in frets if f > 0]
     span = (max(fretted) - min(fretted)) if len(fretted) >= 2 else 0
-    avg_fret = (sum(fretted) / len(fretted)) if fretted else 0.0
-    # Very gentle preference against extreme frets > 19 when lower options exist
+    if prefer_closed_position:
+        # Lead lines prefer closed 4-fret boxes over open strings & open-position cowboy chords
+        open_pen = sum(1.8 for f in frets if f == 0)
+        zone_pen = sum((4 - f) * 0.14 for f in fretted if f < 4) / max(1, len(fretted))
+        zone_pen += sum((f - 8) * 0.10 for f in fretted if f > 8) / max(1, len(fretted))
+    else:
+        open_pen = 0.0
+        zone_pen = (sum(fretted) / len(fretted)) * 0.06 if fretted else 0.0
+    # Gentle preference against extreme frets > 19 when lower options exist
     high_fret_pen = sum(max(0, f - 19) * 0.35 for f in fretted)
     # Discourage high frets on thick wound strings (E/A > 12, D > 14) when thinner strings exist
     wound_pen = 0.0
@@ -124,13 +133,24 @@ def _local_cost(combo: tuple[tuple[int, int], ...]) -> float:
             wound_pen += (f - 12) * 0.7
         elif s == 4 and f > 14:
             wound_pen += (f - 14) * 0.5
-    return span * 1.5 + avg_fret * 0.06 + high_fret_pen + wound_pen
+    return span * 1.5 + open_pen + zone_pen + high_fret_pen + wound_pen
 
 
 class DpFretAssigner:
     """Viterbi / Dynamic Programming solver for ergonomic guitar string/fret assignment."""
 
-    def assign(self, bars: list[Bar], tuning: list[int], capo: int = 0) -> list[Bar]:
+    def __init__(self, *, prefer_closed_position: bool = True) -> None:
+        self.prefer_closed_position = prefer_closed_position
+
+    def assign(
+        self,
+        bars: list[Bar],
+        tuning: list[int],
+        capo: int = 0,
+        *,
+        prefer_closed_position: bool | None = None,
+    ) -> list[Bar]:
+        closed_pos = self.prefer_closed_position if prefer_closed_position is None else prefer_closed_position
         beat_refs: list[tuple[int, int, list[Note]]] = []
         beat_options: list[list[tuple[tuple[int, int], ...]]] = []
 
@@ -167,7 +187,7 @@ class DpFretAssigner:
             return bars
 
         # Forward DP pass
-        dp_costs: list[list[float]] = [[_local_cost(c) for c in beat_options[0]]]
+        dp_costs: list[list[float]] = [[_local_cost(c, prefer_closed_position=closed_pos) for c in beat_options[0]]]
         backptr: list[list[int]] = [[-1] * len(beat_options[0])]
 
         for t in range(1, len(beat_options)):
@@ -178,7 +198,7 @@ class DpFretAssigner:
 
             for c_idx, c in enumerate(curr_opts):
                 c_center = _fingering_center(c)
-                loc = _local_cost(c)
+                loc = _local_cost(c, prefer_closed_position=closed_pos)
                 best_val = float("inf")
                 best_p = 0
                 for p_idx, p in enumerate(prev_opts):
@@ -187,19 +207,21 @@ class DpFretAssigner:
                     if c_center == 0.0 and p_center == 0.0:
                         shift = 0.0
                     elif c_center == 0.0:
-                        shift = p_center * 0.35 if p_center <= 5.0 else p_center * 0.75
+                        shift = p_center * 0.35 if (p_center <= 5.0 and not closed_pos) else p_center * 0.75
                     elif p_center == 0.0:
-                        shift = c_center * 0.35 if c_center <= 5.0 else c_center * 0.75
+                        shift = c_center * 0.35 if (c_center <= 5.0 and not closed_pos) else c_center * 0.75
                     else:
                         dist = abs(c_center - p_center)
-                        # Staying inside a 4-fret box is cheap; jumping outside >3 frets is expensive
-                        shift = dist * 0.45 if dist <= 3.0 else 1.35 + (dist - 3.0) * 2.2
+                        if closed_pos:
+                            shift = dist * 0.35 if dist <= 3.0 else 1.05 + (dist - 3.0) * 1.8
+                        else:
+                            shift = dist * 0.45 if dist <= 3.0 else 1.35 + (dist - 3.0) * 2.2
 
-                    # Discourage big horizontal leaps (>2 frets) on the SAME string when another string works
+                    # Discourage horizontal leaps (>=5 frets, outside a 4-fret box) on the SAME string
                     same_string_leap = 0.0
                     if len(c) == 1 and len(p) == 1 and c[0][0] == p[0][0]:
                         fret_jump = abs(c[0][1] - p[0][1])
-                        if fret_jump >= 3 and c[0][1] > 0 and p[0][1] > 0:
+                        if fret_jump >= 5 and c[0][1] > 0 and p[0][1] > 0:
                             same_string_leap = fret_jump * 0.85
 
                     val = dp_costs[t - 1][p_idx] + shift + same_string_leap + loc

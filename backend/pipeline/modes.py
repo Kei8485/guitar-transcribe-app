@@ -31,8 +31,11 @@ def split_lead_rhythm(
         else:
             clusters.append([note])
 
-    chord_cluster_count = sum(1 for c in clusters if len(c) >= 2)
-    has_real_chords = chord_cluster_count >= 3
+    chord_clusters = [c for c in clusters if len(c) >= 2]
+    # Count genuinely harmonic (non-octave) chordal clusters to distinguish chords from solo-lead echoes
+    harmonic_clusters = [c for c in chord_clusters if len({n.pitch % 12 for n in c}) >= 2]
+    min_harmonic = max(3, int(len(clusters) * 0.12))
+    has_real_chords = len(harmonic_clusters) >= min_harmonic
 
     lead_notes: list[RawNote] = []
     rhythm_notes: list[RawNote] = []
@@ -41,11 +44,11 @@ def split_lead_rhythm(
     for cluster in clusters:
         if len(cluster) == 1:
             n = cluster[0]
-            # Low power-chord root/single bassy hit far below recent lead melody -> Rhythm (only if chords exist)
+            # Low power-chord root/single bassy hit far below recent lead melody -> Rhythm (only if real chords exist)
             if (
                 has_real_chords
                 and last_lead_pitch is not None
-                and n.pitch < 55
+                and n.pitch < 52
                 and (last_lead_pitch - n.pitch) >= 12
             ):
                 rhythm_notes.append(n)
@@ -58,6 +61,12 @@ def split_lead_rhythm(
         cluster.sort(key=lambda x: x.pitch)
         span = cluster[-1].pitch - cluster[0].pitch
         top = cluster[-1]
+
+        if not has_real_chords:
+            # Solo guitar piece with occasional ring-out/octave overlap: keep melodic top voice on Lead
+            lead_notes.append(top)
+            last_lead_pitch = top.pitch
+            continue
 
         # Wide span (e.g. bass/rhythm chord + high solo note) or continuing high melody
         has_high_melody = (

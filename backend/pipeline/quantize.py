@@ -6,7 +6,7 @@ import math
 from statistics import median
 from typing import Literal
 
-from pipeline.score import Bar, Beat, Note, Phrase, RawNote
+from pipeline.score import Bar, Beat, Note, Phrase, RawNote, SyncPoint
 
 DurationVal = Literal[1, 2, 4, 8, 16, 32]
 
@@ -54,23 +54,60 @@ def estimate_bpm(notes: list[RawNote], default_bpm: float = 110.0) -> float:
     return round(bpm)
 
 
+def _phrase_openers(notes: list[RawNote]) -> tuple[float, list[float]]:
+    """Identify the musical start timestamp and genuine phrase-opening downbeats."""
+    if not notes:
+        return 0.0, []
+    ordered = sorted(notes, key=lambda n: (n.start_sec, n.pitch))
+    start_floor = ordered[0].start_sec
+    # Ignore a lone opening -12 subharmonic pre-ring overlapping the first melodic note
+    if (
+        len(ordered) >= 2
+        and ordered[1].pitch == ordered[0].pitch + 12
+        and (ordered[1].start_sec - ordered[0].start_sec) < 0.30
+        and ordered[0].end_sec > ordered[1].start_sec + 0.05
+    ):
+        start_floor = ordered[1].start_sec
+    # Or a short (<130ms) isolated pick click well before the opening phrase
+    elif (
+        len(ordered) >= 2
+        and ordered[0].duration_sec < 0.13
+        and (ordered[1].start_sec - ordered[0].end_sec) >= 0.15
+    ):
+        start_floor = ordered[1].start_sec
+
+    openers: list[float] = [start_floor]
+    for i in range(1, len(ordered)):
+        if ordered[i].start_sec <= start_floor + 1e-4:
+            continue
+        dt_gap = ordered[i].start_sec - ordered[i - 1].end_sec
+        dt_start = ordered[i].start_sec - ordered[i - 1].start_sec
+        # Require a true silence gap or a clear sustained note after a long IOI (not short trailing echoes)
+        if dt_gap >= 0.15 or (dt_start >= 0.42 and ordered[i].duration_sec >= 0.17):
+            openers.append(ordered[i].start_sec)
+    return start_floor, openers
+
+
 def refine_tempo_and_offset(
     notes: list[RawNote],
     initial_bpm: float,
+    time_signature: tuple[int, int] = (4, 4),
 ) -> tuple[float, float]:
-    """Find the BPM and Beat-1 offset that best align note onsets to a 16th/8th rhythm grid.
+    """Find the BPM and Beat-1 offset that best align note onsets and phrase downbeats.
 
     Builds candidate BPMs from both `initial_bpm` and note inter-onset intervals (16th-note
-    and 8th-note hypotheses) so drumless solo guitar tracks don't get stuck on a wrong librosa
-    tempo (e.g. 96.5 BPM instead of 76 BPM on straight 16th-note runs).
+    and 8th-note hypotheses), optimizes fine 16th-grid phase across all onsets, and scores
+    the 16 beat-1 phase alignments against phrase openers so Beat 1 does not drift by
+    half a beat onto pre-song clicks or off-beats.
     """
     if len(notes) < 6:
         return round(initial_bpm, 1), (max(0.0, notes[0].start_sec) if notes else 0.0)
 
-    onsets = sorted({round(n.start_sec, 4) for n in notes})
-    anchor_candidates = onsets[: min(5, len(onsets))]
+    ordered = sorted(notes, key=lambda n: (n.start_sec, n.pitch))
+    onsets = sorted({round(n.start_sec, 4) for n in ordered})
+    start_floor, openers = _phrase_openers(ordered)
+    beats_per_bar = time_signature[0] * (4.0 / max(1, time_signature[1]))
 
-    # Compute IOI-based BPM hypotheses (16th-note pulse and 8th-note pulse)
     iois = [
         onsets[i + 1] - onsets[i]
         for i in range(len(onsets) - 1)
@@ -96,41 +133,165 @@ def refine_tempo_and_offset(
     bpm_candidates = sorted(bpm_set)
 
     best_bpm = round(initial_bpm, 1)
-    best_anchor = anchor_candidates[0]
-    best_loss = float("inf")
+    best_offset = max(0.0, start_floor)
+    best_score = float("inf")
 
     for bpm in bpm_candidates:
-        slot_sec = (60.0 / bpm) / 4.0  # 16th-note slot
-        # Gentle comfort-zone prior: prefer 68..132 BPM over extreme double/half time on ties
+        quarter_sec = 60.0 / bpm
+        slot_sec = quarter_sec / 4.0
         comfort_pen = 0.0
-        if bpm > 132.0:
-            comfort_pen = (bpm - 132.0) * 0.004
-        elif bpm < 68.0:
-            comfort_pen = (68.0 - bpm) * 0.004
+        if bpm > 135.0:
+            comfort_pen = (bpm - 135.0) * 0.004
+        elif bpm < 62.0:
+            comfort_pen = (62.0 - bpm) * 0.004
 
-        for anchor in anchor_candidates:
-            total_err = 0.0
-            for t in onsets:
-                pos = (t - anchor) / slot_sec
-                nearest = round(pos)
-                total_err += abs(pos - nearest)
-            loss = (total_err / len(onsets)) + comfort_pen
-            if loss < best_loss - 1e-5:
-                best_loss = loss
+        best_phi = 0.0
+        best_p_err = float("inf")
+        for p_idx in range(16):
+            phi = slot_sec * (p_idx / 16.0)
+            perr = sum(min((t - phi) % slot_sec, slot_sec - ((t - phi) % slot_sec)) for t in onsets) / slot_sec
+            if perr < best_p_err:
+                best_p_err = perr
+                best_phi = phi
+
+        base_k = round((start_floor - best_phi) / slot_sec)
+        for dk in range(-1, 16):
+            off = best_phi + (base_k + dk) * slot_sec
+            if off < 0.0 or (off - start_floor) > 2.0 * quarter_sec:
+                continue
+
+            skipped_pen = sum(
+                (1.5 if n.duration_sec >= 0.15 else 0.25)
+                for n in ordered
+                if n.start_sec >= start_floor - 0.02 and n.start_sec < off - slot_sec * 0.6
+            )
+
+            op_err = 0.0
+            for t in openers:
+                beat = (t - off) / quarter_sec
+                q_dist = abs(beat - round(beat))
+                bar_dist = min(beat % beats_per_bar, beats_per_bar - (beat % beats_per_bar))
+                op_err += q_dist * 1.5 + (0.0 if bar_dist < 0.25 else 0.4)
+
+            active_onsets = [t for t in onsets if t >= start_floor - 0.02]
+            all_err = (
+                sum(abs((t - off) / slot_sec - round((t - off) / slot_sec)) for t in active_onsets)
+                / max(1, len(active_onsets))
+            )
+            score = all_err * 2.0 + op_err / max(1, len(openers)) + skipped_pen + comfort_pen
+            if score < best_score - 1e-5:
+                best_score = score
                 best_bpm = bpm
-                best_anchor = anchor
-
-    # Step best_anchor back by 8th-note increments so we never drop real opening notes
-    eighth_sec = (60.0 / best_bpm) / 2.0
-    slot_sec = eighth_sec / 2.0
-    first_real = onsets[0]
-    if len(notes) >= 2 and notes[0].confidence < 0.78 and (notes[1].start_sec - notes[0].start_sec) > slot_sec * 1.2:
-        first_real = notes[1].start_sec
-    best_offset = best_anchor
-    while best_offset - eighth_sec >= first_real - eighth_sec * 0.55:
-        best_offset -= eighth_sec
+                best_offset = off
 
     return round(best_bpm, 1), max(0.0, best_offset)
+
+
+def align_notes_to_bar_sync_points(
+    notes: list[RawNote],
+    *,
+    bpm: float,
+    offset_sec: float,
+    time_signature: tuple[int, int] = (4, 4),
+) -> tuple[list[RawNote], float, list[SyncPoint]]:
+    """Track human tempo drift across bars with Viterbi DP and return beat-warped notes + SyncPoints."""
+    quarter_sec = 60.0 / max(20.0, bpm)
+    beats_per_bar = time_signature[0] * (4.0 / max(1, time_signature[1]))
+    bar_sec = beats_per_bar * quarter_sec
+    slots_per_bar = _slots_per_bar(time_signature)
+    slot_sec = bar_sec / slots_per_bar
+
+    if len(notes) < 8:
+        n_bars = 1
+        return notes, offset_sec, [SyncPoint(bar=0, timeSec=0.0)]
+
+    start_floor, openers = _phrase_openers(notes)
+    active = [n for n in notes if n.start_sec >= start_floor - slot_sec * 0.6]
+    if len(active) < 8:
+        active = notes
+
+    max_t = max(n.start_sec for n in active)
+    n_bars = max(1, math.ceil((max_t - offset_sec + slot_sec) / bar_sec))
+    if n_bars < 2:
+        return active, offset_sec, [SyncPoint(bar=0, timeSec=0.0)]
+
+    deltas = [round(-0.22 + i * 0.02, 2) for i in range(23)]
+    states = [[max(0.0, offset_sec + b * bar_sec + d) for d in deltas] for b in range(n_bars + 1)]
+    dp: list[list[float]] = [[0.0] * len(deltas) for _ in range(n_bars + 1)]
+    bp: list[list[int]] = [[-1] * len(deltas) for _ in range(n_bars + 1)]
+    sustained_onsets = [n.start_sec for n in active if n.duration_sec >= 0.16]
+
+    def bar_cost(t0: float, t1: float) -> float:
+        b_len = t1 - t0
+        if b_len < bar_sec * 0.88 or b_len > bar_sec * 1.12:
+            return 1e6
+        loc_s16 = b_len / slots_per_bar
+        in_bar = [n.start_sec for n in active if t0 - loc_s16 * 0.45 <= n.start_sec < t1 - loc_s16 * 0.45]
+        if not in_bar:
+            return 0.0
+        phase_err = sum(abs((t - t0) / loc_s16 - round((t - t0) / loc_s16)) for t in in_bar) / len(in_bar)
+        return phase_err * 2.0
+
+    def node_bonus(t: float) -> float:
+        if any(abs(t - op) < 0.06 for op in openers):
+            return -0.35
+        if any(abs(t - st) < 0.05 for st in sustained_onsets):
+            return -0.10
+        return 0.0
+
+    for j, d in enumerate(deltas):
+        dp[0][j] = abs(d) * 1.5 + node_bonus(states[0][j])
+
+    for b in range(1, n_bars + 1):
+        for j, t1 in enumerate(states[b]):
+            nb = node_bonus(t1)
+            best_val = 1e9
+            best_idx = 0
+            for i, t0 in enumerate(states[b - 1]):
+                c = bar_cost(t0, t1)
+                if c > 1e5:
+                    continue
+                stretch_pen = abs((t1 - t0) - bar_sec) / bar_sec * 1.2
+                drift_pen = abs(deltas[j]) * 0.25
+                val = dp[b - 1][i] + c + stretch_pen + drift_pen + nb
+                if val < best_val:
+                    best_val = val
+                    best_idx = i
+            dp[b][j] = best_val
+            bp[b][j] = best_idx
+
+    idx = min(range(len(deltas)), key=lambda k: dp[n_bars][k])
+    bar_starts = [0.0] * (n_bars + 1)
+    for b in range(n_bars, -1, -1):
+        bar_starts[b] = states[b][idx]
+        if b > 0:
+            idx = bp[b][idx]
+
+    synced_offset = bar_starts[0]
+    warped: list[RawNote] = []
+    for n in active:
+        for b in range(len(bar_starts) - 1):
+            b_len = max(0.25, bar_starts[b + 1] - bar_starts[b])
+            loc_s16 = b_len / slots_per_bar
+            if n.start_sec < bar_starts[b + 1] - loc_s16 * 0.5 or b == len(bar_starts) - 2:
+                rel_bars = b + (n.start_sec - bar_starts[b]) / b_len
+                w_start = synced_offset + rel_bars * bar_sec
+                w_dur = n.duration_sec * (bar_sec / b_len)
+                warped.append(
+                    RawNote(
+                        pitch=n.pitch,
+                        start_sec=max(synced_offset, w_start),
+                        end_sec=max(synced_offset + 0.05, w_start + w_dur),
+                        confidence=n.confidence,
+                    )
+                )
+                break
+
+    sync_points = [
+        SyncPoint(bar=i, timeSec=round(max(0.0, bar_starts[i] - synced_offset), 4))
+        for i in range(n_bars)
+    ]
+    return warped, round(synced_offset, 4), sync_points
 
 
 def decompose_slots(total_slots: int) -> list[tuple[DurationVal, bool]]:
@@ -187,7 +348,10 @@ def _try_triplet_beat(
     trip_err = sum(abs(t / trip_step - round(t / trip_step)) for t in onsets) / len(onsets)
     sixteenth_err = sum(abs(t / sixteenth_step - round(t / sixteenth_step)) for t in onsets) / len(onsets)
 
-    if trip_err >= 0.22 or trip_err * 1.15 >= sixteenth_err:
+    distinct_pitches = {n.pitch for g in groups for n in g}
+    if len(distinct_pitches) < 2 and trip_err >= 0.10:
+        return None
+    if trip_err >= 0.16 or trip_err * 1.30 >= sixteenth_err:
         return None
 
     # Map groups to triplet slots 0..sub_div-1
@@ -252,6 +416,23 @@ def quantize_to_bars(
     valid_notes = [n for n in notes if n.start_sec >= offset_sec - slot_sec * 1.2 or n.confidence >= 0.78]
     if not valid_notes:
         valid_notes = notes
+
+    # On Lead tracks, collapse sustain-tail re-detections (<20ms gap after >=0.35s sustain of same pitch)
+    if is_lead and len(valid_notes) >= 2:
+        merged_lead: list[RawNote] = []
+        for rn in sorted(valid_notes, key=lambda x: (x.start_sec, x.pitch)):
+            if merged_lead and merged_lead[-1].pitch == rn.pitch:
+                prev = merged_lead[-1]
+                if (rn.start_sec - prev.end_sec) <= 0.020 and prev.duration_sec >= 0.35 and rn.duration_sec <= 0.25:
+                    merged_lead[-1] = RawNote(
+                        pitch=prev.pitch,
+                        start_sec=prev.start_sec,
+                        end_sec=max(prev.end_sec, rn.end_sec),
+                        confidence=max(prev.confidence, rn.confidence),
+                    )
+                    continue
+            merged_lead.append(rn)
+        valid_notes = merged_lead
 
     # Pre-check quarter-note beats for triplets on Lead tracks
     triplet_beats: dict[int, list[Beat]] = {}

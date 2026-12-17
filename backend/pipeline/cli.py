@@ -8,7 +8,13 @@ from pipeline.cleanup import cleanup_notes
 from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, detect_tuning
 from pipeline.key import detect_key
 from pipeline.modes import split_lead_rhythm
-from pipeline.quantize import estimate_bpm, extract_phrases, quantize_to_bars, refine_tempo_and_offset
+from pipeline.quantize import (
+    align_notes_to_bar_sync_points,
+    estimate_bpm,
+    extract_phrases,
+    quantize_to_bars,
+    refine_tempo_and_offset,
+)
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
 from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
 
@@ -31,6 +37,7 @@ def build_score_from_notes(
     capo: int = 0,
     time_signature: tuple[int, int] = (4, 4),
     fret_assigner: FretAssigner | None = None,
+    sync_bars: bool = False,
 ) -> Score:
     """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
     if tuning_preset == "auto":
@@ -49,13 +56,24 @@ def build_score_from_notes(
             "No guitar detected (too few valid guitar notes after cleanup)."
         )
 
+    bar_sync_points: list[SyncPoint] | None = None
     if bpm is not None:
         detected_bpm = float(bpm)
         grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
+        if sync_bars:
+            cleaned, grid_offset, bar_sync_points = align_notes_to_bar_sync_points(
+                cleaned, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
+            )
     else:
         rough_bpm = estimate_bpm(cleaned)
-        detected_bpm, auto_offset = refine_tempo_and_offset(cleaned, rough_bpm)
+        detected_bpm, auto_offset = refine_tempo_and_offset(
+            cleaned, rough_bpm, time_signature=time_signature
+        )
         grid_offset = float(offset_sec) if offset_sec is not None else auto_offset
+        cleaned, grid_offset, bar_sync_points = align_notes_to_bar_sync_points(
+            cleaned, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
+        )
+
     lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
 
     lead_bars = quantize_to_bars(
@@ -63,8 +81,9 @@ def build_score_from_notes(
     )
     total_bars = len(lead_bars)
 
-    assigner = fret_assigner or DpFretAssigner()
-    lead_bars = assigner.assign(lead_bars, tuning, capo=capo)
+    lead_assigner = fret_assigner or DpFretAssigner(prefer_closed_position=True)
+    rhythm_assigner = fret_assigner or DpFretAssigner(prefer_closed_position=False)
+    lead_bars = lead_assigner.assign(lead_bars, tuning, capo=capo)
 
     tracks = [Track(name="Lead", instrument=29, bars=lead_bars)]
     if rhythm_raw:
@@ -75,7 +94,7 @@ def build_score_from_notes(
             time_signature=time_signature,
             total_bars=total_bars,
         )
-        rhythm_bars = assigner.assign(rhythm_bars, tuning, capo=capo)
+        rhythm_bars = rhythm_assigner.assign(rhythm_bars, tuning, capo=capo)
         # Ensure Lead matches total_bars if Rhythm ran longer
         if len(rhythm_bars) > len(lead_bars):
             lead_bars = quantize_to_bars(
@@ -86,7 +105,7 @@ def build_score_from_notes(
                 total_bars=len(rhythm_bars),
                 is_lead=True,
             )
-            lead_bars = assigner.assign(lead_bars, tuning, capo=capo)
+            lead_bars = lead_assigner.assign(lead_bars, tuning, capo=capo)
             tracks[0] = Track(name="Lead", instrument=29, bars=lead_bars)
             total_bars = len(rhythm_bars)
         tracks.append(Track(name="Rhythm", instrument=30, bars=rhythm_bars))
@@ -94,7 +113,14 @@ def build_score_from_notes(
     key_info = detect_key(cleaned)
     phrases = extract_phrases(lead_bars)
     bar_sec = (60.0 / detected_bpm) * time_signature[0] * (4.0 / max(1, time_signature[1]))
-    sync_points = [SyncPoint(bar=i, timeSec=round(i * bar_sec, 4)) for i in range(total_bars)]
+    if bar_sync_points is not None:
+        sync_points = list(bar_sync_points[:total_bars])
+        while len(sync_points) < total_bars:
+            idx = len(sync_points)
+            last_t = sync_points[-1].time_sec if sync_points else 0.0
+            sync_points.append(SyncPoint(bar=idx, timeSec=round(last_t + bar_sec, 4)))
+    else:
+        sync_points = [SyncPoint(bar=i, timeSec=round(i * bar_sec, 4)) for i in range(total_bars)]
 
     return Score(
         version=1,
@@ -136,14 +162,17 @@ def transcribe_file_to_score(
     if bpm is not None:
         resolved_bpm = bpm
         resolved_offset = None
+        should_sync = False
     else:
         rough_bpm = estimate_audio_tempo(audio_path)
         if rough_bpm is not None:
             pre_cleaned = cleanup_notes(raw_notes)
             resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
+            should_sync = True
         else:
             resolved_bpm = None
             resolved_offset = None
+            should_sync = True
     return build_score_from_notes(
         raw_notes,
         title=title or audio_path.stem,
@@ -151,6 +180,7 @@ def transcribe_file_to_score(
         offset_sec=resolved_offset,
         tuning_preset=tuning_preset,
         capo=capo,
+        sync_bars=should_sync,
     )
 
 
@@ -169,9 +199,9 @@ def main() -> None:
     parser.add_argument("--capo", type=int, default=0, help="Capo fret (0-12)")
     parser.add_argument(
         "--model",
-        choices=["auto", "guitar_fl", "guitar_gaps", "basic_pitch"],
+        choices=["auto", "yourmt3", "guitar_fl", "guitar_gaps", "basic_pitch"],
         default="auto",
-        help="Transcription model backend (default: auto -> GPU guitar_fl if installed)",
+        help="Transcription model backend (default: auto -> YourMT3+ > guitar_fl > basic_pitch)",
     )
     args = parser.parse_args()
 

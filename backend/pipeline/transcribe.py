@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import gc
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import types
 from typing import Literal
 
 from pipeline.score import RawNote
 
-TranscriberBackend = Literal["auto", "guitar_fl", "guitar_gaps", "basic_pitch"]
+TranscriberBackend = Literal["auto", "yourmt3", "guitar_fl", "guitar_gaps", "basic_pitch"]
 
 _GUITAR_MODEL_CACHE: dict[tuple[str, str], object] = {}
+_YOURMT3_MODEL_CACHE: dict[str, object] = {}
 
 
 class AudioNormalizationError(RuntimeError):
@@ -114,11 +119,19 @@ def _get_guitar_model(checkpoint: str = "guitar-fl.pth", device: str = "auto"):
     from huggingface_hub import hf_hub_download
     from hf_midi_transcription import MidiTranscriptionModel
 
-    ckpt_path = hf_hub_download(repo_id="xavriley/midi-transcription-models", filename=checkpoint)
+    try:
+        ckpt_path = hf_hub_download(
+            repo_id="xavriley/midi-transcription-models",
+            filename=checkpoint,
+            local_files_only=True,
+        )
+    except Exception:
+        ckpt_path = hf_hub_download(repo_id="xavriley/midi-transcription-models", filename=checkpoint)
     model = MidiTranscriptionModel(
         instrument="guitar",
         checkpoint_path=ckpt_path,
         device=device,
+        batch_size=2,
         onset_threshold=0.40,
         offset_threshold=0.35,
         frame_threshold=0.25,
@@ -164,6 +177,146 @@ def transcribe_with_guitar_model(
     return raw_notes
 
 
+def release_transcriber_vram() -> None:
+    """Free cached GPU models and flush CUDA VRAM (4 GB RTX 3050 Ti safety rule)."""
+    _GUITAR_MODEL_CACHE.clear()
+    _YOURMT3_MODEL_CACHE.clear()
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
+def _yourmt3_root() -> Path:
+    return Path(__file__).resolve().parent.parent / "models" / "yourmt3"
+
+
+def _yourmt3_available() -> bool:
+    root = _yourmt3_root()
+    ckpt = (
+        root
+        / "amt"
+        / "logs"
+        / "2024"
+        / "ptf_all_cross_rebal5_mirst_xk2_edr005_attend_c_full_plus_b100"
+        / "checkpoints"
+        / "model.ckpt"
+    )
+    return (root / "model_helper.py").exists() and ckpt.exists()
+
+
+def _get_yourmt3_model(device: str = "auto"):
+    """Load and cache YourMT3+ (YPTF+Single) PyTorch Transformer."""
+    import torch
+
+    dev = "cuda" if (device == "auto" and torch.cuda.is_available()) else (
+        "cpu" if device == "auto" else device
+    )
+    if dev in _YOURMT3_MODEL_CACHE:
+        return _YOURMT3_MODEL_CACHE[dev]
+
+    root = _yourmt3_root()
+    if not _yourmt3_available():
+        raise RuntimeError(
+            f"YourMT3+ model files not found at {root}. "
+            "Download YPTF+Single from Hugging Face Space mimbres/YourMT3."
+        )
+
+    if "wandb" not in sys.modules:
+        sys.modules["wandb"] = types.SimpleNamespace(
+            init=lambda *a, **k: None,
+            log=lambda *a, **k: None,
+            Table=lambda *a, **k: None,
+            Audio=lambda *a, **k: None,
+        )
+
+    for p in (str(root), str(root / "amt" / "src")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    orig_cwd = os.getcwd()
+    try:
+        os.chdir(root)
+        from model_helper import load_model_checkpoint
+
+        args = [
+            "ptf_all_cross_rebal5_mirst_xk2_edr005_attend_c_full_plus_b100@model.ckpt",
+            "-p",
+            "2024",
+            "-enc",
+            "perceiver-tf",
+            "-ac",
+            "spec",
+            "-hop",
+            "300",
+            "-atc",
+            "1",
+            "-pr",
+            "16" if dev == "cuda" else "32",
+        ]
+        model = load_model_checkpoint(args=args, device="cpu").to(dev)
+    finally:
+        os.chdir(orig_cwd)
+
+    _YOURMT3_MODEL_CACHE[dev] = model
+    return model
+
+
+def transcribe_with_yourmt3(
+    audio_path: Path,
+    *,
+    device: str = "auto",
+) -> list[RawNote]:
+    """Run YourMT3+ (YPTF+Single) GPU Transformer and return RawNotes."""
+    import pretty_midi
+
+    model = _get_yourmt3_model(device=device)
+    root = _yourmt3_root()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        wav_path = Path(tmpdir) / "normalized_16k.wav"
+        normalize_to_wav(audio_path, wav_path, sample_rate=16000)
+
+        orig_cwd = os.getcwd()
+        try:
+            os.chdir(root)
+            from model_helper import transcribe as ymt3_transcribe
+
+            track_name = f"ymt3_{os.getpid()}_{abs(hash(str(audio_path))) % 100000}"
+            mid_rel = ymt3_transcribe(
+                model,
+                {"filepath": str(wav_path.resolve()), "track_name": track_name},
+            )
+            mid_path = (root / mid_rel).resolve()
+        finally:
+            os.chdir(orig_cwd)
+
+        pm = pretty_midi.PrettyMIDI(str(mid_path))
+        if mid_path.exists():
+            mid_path.unlink(missing_ok=True)
+
+    raw_notes: list[RawNote] = []
+    for inst in pm.instruments:
+        if inst.is_drum:
+            continue
+        for n in inst.notes:
+            conf = max(0.45, min(1.0, float(n.velocity) / 100.0))
+            raw_notes.append(
+                RawNote(
+                    pitch=int(n.pitch),
+                    start_sec=float(n.start),
+                    end_sec=float(n.end),
+                    confidence=conf,
+                )
+            )
+    raw_notes.sort(key=lambda n: (n.start_sec, n.pitch))
+    return raw_notes
+
+
 def transcribe_audio(
     audio_path: Path,
     *,
@@ -174,7 +327,9 @@ def transcribe_audio(
     minimum_frequency: float = 70.0,
     maximum_frequency: float = 1400.0,
 ) -> list[RawNote]:
-    """Transcribe guitar audio using Guitar-FL (GPU PyTorch, default), Guitar-GAPS, or Basic Pitch."""
+    """Transcribe guitar audio using Guitar-FL (default if installed), YourMT3+, Guitar-GAPS, or Basic Pitch."""
+    if backend == "yourmt3":
+        return transcribe_with_yourmt3(audio_path)
     if backend == "guitar_fl":
         return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
     if backend == "guitar_gaps":
@@ -189,10 +344,14 @@ def transcribe_audio(
             maximum_frequency=maximum_frequency,
         )
 
-    # auto: prefer guitar-fl PyTorch model when installed, fall back to Basic Pitch
+    # auto: prefer guitar_fl (cleanest & fastest on solo guitar) > YourMT3+ > Basic Pitch
     try:
         import hf_midi_transcription  # noqa: F401
+
+        return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
     except ImportError:
+        if _yourmt3_available():
+            return transcribe_with_yourmt3(audio_path)
         return transcribe_with_basic_pitch(
             audio_path,
             onset_threshold=onset_threshold,
@@ -201,7 +360,6 @@ def transcribe_audio(
             minimum_frequency=minimum_frequency,
             maximum_frequency=maximum_frequency,
         )
-    return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
 
 
 def estimate_audio_tempo(audio_path: Path, *, start_bpm: float = 85.0) -> float | None:

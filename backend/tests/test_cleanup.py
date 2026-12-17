@@ -20,7 +20,7 @@ def test_cleanup_merges_fragmented_notes():
         RawNote(pitch=60, start_sec=0.0, end_sec=0.2, confidence=0.7),
         RawNote(pitch=60, start_sec=0.22, end_sec=0.45, confidence=0.8),
     ]
-    out = cleanup_notes(notes)
+    out = cleanup_notes(notes, merge_gap_sec=0.03)
     assert len(out) == 1
     assert out[0].start_sec == 0.0
     assert out[0].end_sec == 0.45

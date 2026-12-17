@@ -76,3 +76,18 @@ def test_dp_fret_assigner_avoids_open_string_teleport_in_high_position():
     assigned = DpFretAssigner().assign(bars, standard, capo=0)
     frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
     assert all(f >= 10 for f in frets), f"Expected all frets >= 10 (no open-string teleport), got {frets}"
+
+
+def test_dp_fret_assigner_keeps_lead_arpeggio_out_of_open_strings():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Am9 shape (57, 60, 64, 67, 55, 58, 62, 65) — should avoid open e-0 / G-0 on Lead
+    pitches = [57, 60, 64, 67, 55, 58, 62, 65]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    assigned = DpFretAssigner(prefer_closed_position=True).assign(bars, standard, capo=0)
+    frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert all(f >= 1 for f in frets), f"Expected zero open strings in lead arpeggio, got {frets}"
+    assert sum(1 for f in frets if f >= 5) >= 7, f"Expected mid-neck box (>=5), got {frets}"

@@ -23,3 +23,26 @@ def test_split_single_guitar_collapses_empty_rhythm():
     lead, rhythm = split_lead_rhythm(notes)
     assert len(lead) == 6
     assert rhythm == []
+
+
+def test_split_solo_guitar_ignores_sparse_octave_echoes():
+    # 30 solo notes with 3 accidental -12 octave echoes must NOT steal low solo notes into Rhythm
+    notes = [
+        RawNote(pitch=57 + (i % 7), start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i in range(24)
+    ]
+    # Insert 3 pure -12 octave ghosts between existing steps + a low solo arpeggio root (47)
+    notes.extend(
+        [
+            RawNote(pitch=52, start_sec=1.12, end_sec=1.22, confidence=0.8),
+            RawNote(pitch=64, start_sec=1.13, end_sec=1.22, confidence=0.9),
+            RawNote(pitch=50, start_sec=2.12, end_sec=2.22, confidence=0.8),
+            RawNote(pitch=62, start_sec=2.13, end_sec=2.22, confidence=0.9),
+            RawNote(pitch=48, start_sec=3.12, end_sec=3.22, confidence=0.8),
+            RawNote(pitch=60, start_sec=3.13, end_sec=3.22, confidence=0.9),
+            RawNote(pitch=47, start_sec=6.25, end_sec=6.45, confidence=0.9),
+        ]
+    )
+    lead, rhythm = split_lead_rhythm(notes)
+    assert rhythm == []
+    assert any(n.pitch == 47 for n in lead)

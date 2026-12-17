@@ -12,7 +12,7 @@ def cleanup_notes(
     max_pitch: int = 88,
     min_duration_sec: float = 0.05,
     min_confidence: float = 0.28,
-    merge_gap_sec: float = 0.03,
+    merge_gap_sec: float = 0.0,
     overtone_overlap_ratio: float = 0.4,
     max_polyphony: int = 6,
 ) -> list[RawNote]:
@@ -35,6 +35,7 @@ def cleanup_notes(
         for n in notes
         if min_pitch <= n.pitch <= max_pitch
         and (n.end_sec - n.start_sec) >= min_duration_sec
+        and not (n.pitch < 40 and (n.end_sec - n.start_sec) < 0.10)
         and n.confidence >= min_confidence
     ]
     if not filtered:

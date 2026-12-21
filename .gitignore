@@ -23,6 +23,7 @@ frontend/public/alphatab/
 # Audio, video & generated artifacts
 uploads/
 outputs/
+.local_data/
 backend/eval/data/
 *.jams
 *.parquet

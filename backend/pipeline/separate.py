@@ -65,8 +65,8 @@ def check_guitar_presence(
 
 
 def _match_guitar_stem(paths: list[Path]) -> Path | None:
-    """Match the exact stem tag emitted by audio-separator (e.g. `_(guitar)` or `(Guitar)`)."""
-    stem_tag_re = re.compile(r"[\(_\s-]guitar\)?$", re.IGNORECASE)
+    """Match the exact stem tag emitted by audio-separator (e.g. `_(guitar)_model` or `(Guitar)`)."""
+    stem_tag_re = re.compile(r"\(guitar\)", re.IGNORECASE)
     for p in paths:
         if p.exists() and stem_tag_re.search(p.stem):
             return p

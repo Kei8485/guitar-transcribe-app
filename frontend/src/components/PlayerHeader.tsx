@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderOpen, RotateCcw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, FolderOpen, RotateCcw, Upload } from 'lucide-react';
 import { DEMO_SCORE } from '../data/demoScore';
 import { getNeckRangeSummary, SCALE_LABELS } from '../lib/music';
 import { usePlayerStore } from '../store/playerStore';
@@ -153,6 +154,14 @@ export function PlayerHeader({ onSelectPhrase }: PlayerHeaderProps) {
           {loadError && (
             <span className="text-[#f87171] font-medium">{loadError}</span>
           )}
+          <Link
+            to="/upload"
+            className="px-2.5 py-1.5 rounded-md border border-[#3b82f6]/50 bg-[#2563eb]/20 text-[#bfdbfe] hover:bg-[#2563eb]/35 hover:text-white flex items-center gap-1.5 transition-colors"
+            title="Upload audio or video to transcribe"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#60a5fa]" />
+            <span>Upload</span>
+          </Link>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}

@@ -172,6 +172,7 @@ def transcribe_file_to_score(
     allow_no_guitar: bool = False,
     use_beat_this: bool = True,
     stems_dir: Path | None = None,
+    on_stage: Callable[[str, int], None] | None = None,
     transcriber: Callable[[Path], list[RawNote]] | None = None,
     separator: Callable[[Path, Path], SeparationResult] | None = None,
     beat_tracker: Callable[[Path], BeatTrackResult] | None = None,
@@ -194,6 +195,8 @@ def transcribe_file_to_score(
         # Stage 1: Separate guitar stem (BS-Roformer-SW) unless skipped
         transcription_audio = audio_path
         if not skip_separation:
+            if on_stage is not None:
+                on_stage("separating", 25)
             if stems_dir is not None:
                 stem_out_dir = stems_dir
                 stem_out_dir.mkdir(parents=True, exist_ok=True)
@@ -210,9 +213,11 @@ def transcribe_file_to_score(
                 shutil.copy2(transcription_audio, dest)
                 transcription_audio = dest
 
-        # Stage 2: Neural beat & downbeat tracking on the original full mix
+        # Stage 2: Neural beat & downbeat tracking on full mixes (skip on drumless solo guitar clips)
         beat_res: BeatTrackResult | None = None
-        if bpm is None and use_beat_this:
+        if bpm is None and use_beat_this and (not skip_separation or beat_tracker is not None):
+            if on_stage is not None:
+                on_stage("tracking_beats", 55)
             if beat_tracker is not None:
                 beat_res = beat_tracker(audio_path)
             else:
@@ -222,6 +227,8 @@ def transcribe_file_to_score(
                     beat_res = None
 
         # Stage 3: Transcribe guitar stem
+        if on_stage is not None:
+            on_stage("transcribing", 75)
         raw_notes = (
             transcriber(transcription_audio)
             if transcriber is not None

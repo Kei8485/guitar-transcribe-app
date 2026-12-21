@@ -1,13 +1,37 @@
 import { useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Fretboard } from './components/Fretboard';
 import { PlayerHeader } from './components/PlayerHeader';
 import { TabSheet, type TabSheetHandle } from './components/TabSheet';
 import { TransportBar } from './components/TransportBar';
+import { getJob, getJobScore, resolveApiUrl } from './lib/api';
 import { getActiveFretBox } from './lib/music';
 import { usePlayerStore } from './store/playerStore';
 
 export default function App() {
   const tabRef = useRef<TabSheetHandle | null>(null);
+  const [searchParams] = useSearchParams();
+  const jobId = searchParams.get('job');
+
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [job, loadedScore] = await Promise.all([getJob(jobId), getJobScore(jobId)]);
+        if (cancelled || job.status !== 'ready') return;
+        usePlayerStore.getState().loadScore(loadedScore, {
+          original: resolveApiUrl(job.originalAudioUrl),
+          guitar: resolveApiUrl(job.guitarAudioUrl),
+        });
+      } catch {
+        // Ignore stale or missing job IDs on initial load
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId]);
 
   const {
     score,

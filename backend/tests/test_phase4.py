@@ -67,6 +67,15 @@ def test_track_beats_infers_bpm_and_meter(tmp_path: Path):
     assert res.time_signature == (3, 4)
 
 
+def test_track_beats_rebuilds_bars_from_beats_when_downbeats_halve(tmp_path: Path):
+    # 125 BPM (0.48s/beat, 1.92s/bar), but downbeats switch to half-bars (0.96s) after bar 1
+    beats = [0.24 + i * 0.48 for i in range(16)]
+    downbeats = [0.24, 2.16, 3.12, 4.08, 5.04, 6.00]
+    res = track_beats(tmp_path / "halfbar.wav", tracker_fn=lambda _p: (beats, downbeats))
+    assert 124.0 <= res.bpm <= 126.0
+    assert res.downbeats == [pytest.approx(0.24), pytest.approx(2.16), pytest.approx(4.08), pytest.approx(6.00)]
+
+
 def test_warp_notes_to_downbeats_handles_variable_tempo():
     # Bar 0: 0.5s -> 2.9s (2.4s bar = 100 BPM); Bar 1: 2.9s -> 4.7s (1.8s bar = 133.3 BPM)
     downbeats = [0.5, 2.9, 4.7]

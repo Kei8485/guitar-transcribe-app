@@ -82,6 +82,25 @@ def track_beats(
     beats = sorted(b for b in beats if b >= 0.0)
     downbeats = sorted(d for d in downbeats if d >= 0.0)
     bpm, time_sig = _infer_bpm_and_meter(beats, downbeats)
+
+    # If downbeats drift to half-bars (common on fusion/jazz), reconstruct every Nth beat from `beats`
+    if len(downbeats) >= 3:
+        expected_bar = (60.0 / max(20.0, bpm)) * time_sig[0]
+        bar_durs = [downbeats[i + 1] - downbeats[i] for i in range(len(downbeats) - 1)]
+        med_bar = median(bar_durs)
+        if abs(med_bar - expected_bar) > expected_bar * 0.25:
+            step = time_sig[0]
+            rebuilt: list[float] = []
+            if len(beats) >= step + 1:
+                anchor = downbeats[0]
+                start_idx = min(range(len(beats)), key=lambda i: abs(beats[i] - anchor))
+                cand = beats[start_idx::step]
+                if len(cand) >= 2:
+                    cand_med = median(cand[i + 1] - cand[i] for i in range(len(cand) - 1))
+                    if abs(cand_med - expected_bar) <= expected_bar * 0.25:
+                        rebuilt = cand
+            downbeats = rebuilt
+
     return BeatTrackResult(beats=beats, downbeats=downbeats, bpm=bpm, time_signature=time_sig)
 
 

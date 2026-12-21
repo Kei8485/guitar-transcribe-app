@@ -23,6 +23,7 @@ from app.storage import (
 )
 from pipeline.cli import TUNING_PRESETS
 from pipeline.frets import FretMode
+from pipeline.transcribe import TranscriberBackend
 
 app = FastAPI(title="Guitar Transcribe API", version="0.1.0")
 
@@ -92,6 +93,7 @@ async def create_job(
     title: str | None = Form(default=None),
     tuning: str = Form(default="auto"),
     capo: int = Form(default=0),
+    model: TranscriberBackend = Form(default="auto"),
     fret_mode: FretMode = Form(default="adaptive"),
     anchor_fret: int | None = Form(default=None),
     skip_separation: bool = Form(default=False),
@@ -141,6 +143,7 @@ async def create_job(
             title=resolved_title,
             tuning=tuning,
             capo=capo,
+            model=model,
             fret_mode=fret_mode,
             anchor_fret=anchor_fret,
             skip_separation=skip_separation,

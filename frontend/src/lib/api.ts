@@ -21,6 +21,7 @@ export type CreateJobOptions = {
   title?: string;
   tuning?: string;
   capo?: number;
+  model?: 'auto' | 'yourmt3' | 'guitar_fl' | 'guitar_gaps' | 'basic_pitch';
   fretMode?: 'adaptive' | 'legato' | 'beginner' | 'position_lock';
   anchorFret?: number;
   skipSeparation?: boolean;
@@ -39,6 +40,7 @@ export async function createJob(file: File, opts: CreateJobOptions = {}): Promis
   if (opts.title?.trim()) form.append('title', opts.title.trim());
   if (opts.tuning) form.append('tuning', opts.tuning);
   if (opts.capo !== undefined) form.append('capo', String(opts.capo));
+  if (opts.model) form.append('model', opts.model);
   if (opts.fretMode) form.append('fret_mode', opts.fretMode);
   if (opts.anchorFret !== undefined) form.append('anchor_fret', String(opts.anchorFret));
   if (opts.skipSeparation) form.append('skip_separation', 'true');

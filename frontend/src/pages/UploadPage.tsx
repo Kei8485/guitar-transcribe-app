@@ -33,6 +33,7 @@ export function UploadPage() {
   const [title, setTitle] = useState('');
   const [tuning, setTuning] = useState('auto');
   const [capo, setCapo] = useState(0);
+  const [model, setModel] = useState<'auto' | 'yourmt3' | 'guitar_fl' | 'basic_pitch'>('auto');
   const [fretMode, setFretMode] = useState<'adaptive' | 'legato' | 'beginner' | 'position_lock'>('adaptive');
   const [anchorFret, setAnchorFret] = useState(8);
   const [skipSeparation, setSkipSeparation] = useState(false);
@@ -62,6 +63,7 @@ export function UploadPage() {
         title: title.trim() || undefined,
         tuning,
         capo,
+        model,
         fretMode,
         anchorFret: fretMode === 'position_lock' ? anchorFret : undefined,
         skipSeparation,
@@ -332,6 +334,21 @@ export function UploadPage() {
 
             {showAdvanced && (
               <>
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-[#cbd5e1] font-medium">AI Model</span>
+                  <select
+                    value={model}
+                    disabled={isRunning}
+                    onChange={(e) => setModel(e.target.value as typeof model)}
+                    className="studio-select h-9 w-full px-3"
+                  >
+                    <option value="auto">Auto (YourMT3+ default)</option>
+                    <option value="yourmt3">YourMT3+ (best durations)</option>
+                    <option value="guitar_fl">Guitar-FL (fast)</option>
+                    <option value="basic_pitch">Basic Pitch (lightweight)</option>
+                  </select>
+                </label>
+
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[#cbd5e1] font-medium">Fret Mode</span>
                   <select

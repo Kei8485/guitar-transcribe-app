@@ -386,6 +386,50 @@ def _try_triplet_beat(
     return out
 
 
+def _try_32nd_beat(
+    beat_notes: list[RawNote],
+    beat_start_sec: float,
+    quarter_sec: float,
+) -> list[Beat] | None:
+    """Detect fast 32nd-note runs (5..8 notes in a single quarter beat) so notes aren't dropped."""
+    if not (5 <= len(beat_notes) <= 8):
+        return None
+    step32 = quarter_sec / 8.0
+    ordered = sorted(beat_notes, key=lambda n: (n.start_sec, -n.confidence))
+    # Order-preserving monotonic slot assignment in 0..7
+    assigned_idx: list[int] = []
+    for i, rn in enumerate(ordered):
+        desired = max(0, min(7, round((rn.start_sec - beat_start_sec) / step32)))
+        min_allowed = assigned_idx[-1] + 1 if assigned_idx else 0
+        max_allowed = 7 - (len(ordered) - 1 - i)
+        assigned_idx.append(max(min_allowed, min(max_allowed, desired)))
+
+    slots: list[RawNote | None] = [None] * 8
+    for idx, rn in zip(assigned_idx, ordered, strict=True):
+        slots[idx] = rn
+
+    beats_out: list[Beat] = []
+    for i, rn in enumerate(slots):
+        if rn is None:
+            beats_out.append(Beat(duration=32, rest=True, notes=[]))
+        else:
+            beats_out.append(
+                Beat(
+                    duration=32,
+                    notes=[
+                        Note(
+                            id=f"s32-{round(beat_start_sec * 1000)}-{i}",
+                            string=1,
+                            fret=0,
+                            pitch=rn.pitch,
+                            confidence=round(rn.confidence, 3),
+                        )
+                    ],
+                )
+            )
+    return beats_out
+
+
 def quantize_to_bars(
     notes: list[RawNote],
     *,
@@ -449,6 +493,8 @@ def quantize_to_bars(
                 if (b_start_sec - slot_sec * 0.35) <= n.start_sec < (b_end_sec - slot_sec * 0.35)
             ]
             t_beats = _try_triplet_beat([n for _, n in in_beat], b_start_sec, quarter_sec)
+            if t_beats is None:
+                t_beats = _try_32nd_beat([n for _, n in in_beat], b_start_sec, quarter_sec)
             if t_beats is not None:
                 triplet_beats[q_idx * 4] = t_beats
                 for ni, _ in in_beat:

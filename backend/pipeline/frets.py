@@ -130,8 +130,8 @@ def _local_cost(
         open_pen = sum(1.8 for f in frets if f == 0)
         hi = anchor_fret + 4
         zone_pen = (
-            sum((anchor_fret - f) * 0.45 for f in fretted if f < anchor_fret)
-            + sum((f - hi) * 0.45 for f in fretted if f > hi)
+            sum((anchor_fret - f) * 1.1 for f in fretted if f < anchor_fret)
+            + sum((f - hi) * 1.1 for f in fretted if f > hi)
         ) / max(1, len(fretted))
     else:
         # adaptive / legato: avoid open-string teleports and 1-3 cowboy frets on Lead,
@@ -162,10 +162,12 @@ class DpFretAssigner:
         prefer_closed_position: bool = True,
         mode: FretMode = "adaptive",
         anchor_fret: int | None = None,
+        bar_anchors: dict[int, int] | None = None,
     ) -> None:
         self.prefer_closed_position = prefer_closed_position
         self.mode: FretMode = mode
         self.anchor_fret = anchor_fret
+        self.bar_anchors = bar_anchors
 
     def assign(
         self,
@@ -176,10 +178,12 @@ class DpFretAssigner:
         prefer_closed_position: bool | None = None,
         mode: FretMode | None = None,
         anchor_fret: int | None = None,
+        bar_anchors: dict[int, int] | None = None,
     ) -> list[Bar]:
         closed_pos = self.prefer_closed_position if prefer_closed_position is None else prefer_closed_position
         active_mode = self.mode if mode is None else mode
         lock_fret = self.anchor_fret if anchor_fret is None else anchor_fret
+        per_bar_anchors = self.bar_anchors if bar_anchors is None else bar_anchors
         beat_refs: list[tuple[int, int, list[Note]]] = []
         beat_options: list[list[tuple[tuple[int, int], ...]]] = []
 
@@ -215,10 +219,17 @@ class DpFretAssigner:
         if not beat_refs:
             return bars
 
+        def _step_mode_and_anchor(step_idx: int) -> tuple[FretMode, int | None]:
+            bar_i = beat_refs[step_idx][0]
+            if per_bar_anchors and bar_i in per_bar_anchors:
+                return "position_lock", per_bar_anchors[bar_i]
+            return active_mode, lock_fret
+
         # Forward DP pass
+        m0, a0 = _step_mode_and_anchor(0)
         dp_costs: list[list[float]] = [
             [
-                _local_cost(c, prefer_closed_position=closed_pos, mode=active_mode, anchor_fret=lock_fret)
+                _local_cost(c, prefer_closed_position=closed_pos, mode=m0, anchor_fret=a0)
                 for c in beat_options[0]
             ]
         ]
@@ -227,6 +238,9 @@ class DpFretAssigner:
         for t in range(1, len(beat_options)):
             prev_opts = beat_options[t - 1]
             curr_opts = beat_options[t]
+            step_mode, step_anchor = _step_mode_and_anchor(t)
+            _, prev_anchor = _step_mode_and_anchor(t - 1)
+            anchor_changed = step_anchor is not None and prev_anchor is not None and step_anchor != prev_anchor
             curr_notes = beat_refs[t][2]
             prev_notes = beat_refs[t - 1][2]
             prev_pitch_idx = {n.pitch: idx for idx, n in enumerate(prev_notes)}
@@ -242,7 +256,7 @@ class DpFretAssigner:
             for c_idx, c in enumerate(curr_opts):
                 c_center = _fingering_center(c)
                 loc = _local_cost(
-                    c, prefer_closed_position=closed_pos, mode=active_mode, anchor_fret=lock_fret
+                    c, prefer_closed_position=closed_pos, mode=step_mode, anchor_fret=step_anchor
                 )
                 best_val = float("inf")
                 best_p = 0
@@ -268,7 +282,9 @@ class DpFretAssigner:
                         shift = c_center * 0.35 if (c_center <= 5.0 and not closed_pos) else c_center * 0.75
                     else:
                         dist = abs(c_center - p_center)
-                        if closed_pos:
+                        if anchor_changed:
+                            shift = dist * 0.10
+                        elif closed_pos:
                             shift = dist * 0.35 if dist <= 3.0 else 1.05 + (dist - 3.0) * 1.8
                         else:
                             shift = dist * 0.45 if dist <= 3.0 else 1.35 + (dist - 3.0) * 2.2

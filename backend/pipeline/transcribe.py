@@ -317,17 +317,71 @@ def transcribe_with_yourmt3(
     return raw_notes
 
 
+def time_stretch_wav(input_path: Path, output_wav: Path, *, tempo_factor: float = 0.75) -> Path:
+    """Pitch-preserving time stretch via ffmpeg atempo (0.5..1.0) for clearer fast-run transcription."""
+    if not (0.5 <= tempo_factor <= 1.0):
+        raise ValueError("tempo_factor must be between 0.5 and 1.0.")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(input_path),
+        "-vn",
+        "-filter:a",
+        f"atempo={tempo_factor:.4f}",
+        str(output_wav),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+    if proc.returncode != 0 or not output_wav.exists():
+        raise AudioNormalizationError(f"ffmpeg time-stretch failed: {proc.stderr[-300:]}")
+    return output_wav
+
+
 def transcribe_audio(
     audio_path: Path,
     *,
     backend: TranscriberBackend = "auto",
+    slow_mo_factor: float = 1.0,
     onset_threshold: float = 0.5,
     frame_threshold: float = 0.3,
     minimum_note_length_ms: float = 58.0,
     minimum_frequency: float = 70.0,
     maximum_frequency: float = 1400.0,
 ) -> list[RawNote]:
-    """Transcribe guitar audio using Guitar-FL (default if installed), YourMT3+, Guitar-GAPS, or Basic Pitch."""
+    """Transcribe guitar audio using YourMT3+, Guitar-FL, Guitar-GAPS, or Basic Pitch.
+
+    When `0.5 <= slow_mo_factor < 1.0`, the isolated guitar audio is pitch-preservingly
+    slowed before inference and all note timestamps are scaled back to 1.0x.
+    """
+    if not (0.5 <= slow_mo_factor <= 1.0):
+        raise ValueError("slow_mo_factor must be between 0.5 and 1.0.")
+
+    if slow_mo_factor < 1.0:
+        try:
+            with tempfile.TemporaryDirectory(prefix="slowmo_") as tmpdir:
+                stretched = Path(tmpdir) / "stretched.wav"
+                time_stretch_wav(audio_path, stretched, tempo_factor=slow_mo_factor)
+                slow_notes = transcribe_audio(
+                    stretched,
+                    backend=backend,
+                    slow_mo_factor=1.0,
+                    onset_threshold=onset_threshold,
+                    frame_threshold=frame_threshold,
+                    minimum_note_length_ms=minimum_note_length_ms,
+                    minimum_frequency=minimum_frequency,
+                    maximum_frequency=maximum_frequency,
+                )
+                return [
+                    RawNote(
+                        pitch=n.pitch,
+                        start_sec=n.start_sec * slow_mo_factor,
+                        end_sec=n.end_sec * slow_mo_factor,
+                        confidence=n.confidence,
+                    )
+                    for n in slow_notes
+                ]
+        except AudioNormalizationError:
+            pass
     if backend == "yourmt3":
         return transcribe_with_yourmt3(audio_path)
     if backend == "guitar_fl":
@@ -344,14 +398,18 @@ def transcribe_audio(
             maximum_frequency=maximum_frequency,
         )
 
-    # auto: prefer guitar_fl (cleanest & fastest on solo guitar) > YourMT3+ > Basic Pitch
+    # auto: prefer YourMT3+ (highest onset & duration F1 in docs/eval.md) > Guitar-FL > Basic Pitch
+    if _yourmt3_available():
+        try:
+            return transcribe_with_yourmt3(audio_path)
+        except Exception:
+            release_transcriber_vram()
     try:
         import hf_midi_transcription  # noqa: F401
 
         return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
-    except ImportError:
-        if _yourmt3_available():
-            return transcribe_with_yourmt3(audio_path)
+    except Exception:
+        release_transcriber_vram()
         return transcribe_with_basic_pitch(
             audio_path,
             onset_threshold=onset_threshold,

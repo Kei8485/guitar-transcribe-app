@@ -20,6 +20,7 @@ from pipeline.quantize import (
 )
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
 from pipeline.separate import SeparationResult, separate_guitar_stem
+from pipeline.techniques import annotate_techniques_from_audio
 from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
 
 TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
@@ -171,6 +172,8 @@ def transcribe_file_to_score(
     skip_separation: bool = False,
     allow_no_guitar: bool = False,
     use_beat_this: bool = True,
+    slow_mo_factor: float = 0.75,
+    detect_techniques: bool = True,
     stems_dir: Path | None = None,
     on_stage: Callable[[str, int], None] | None = None,
     transcriber: Callable[[Path], list[RawNote]] | None = None,
@@ -226,52 +229,69 @@ def transcribe_file_to_score(
                 except Exception:
                     beat_res = None
 
-        # Stage 3: Transcribe guitar stem
+        # Stage 3: Transcribe guitar stem (0.75x pitch-preserving slow-mo for YourMT3+ / auto)
         if on_stage is not None:
             on_stage("transcribing", 75)
+        effective_slow = slow_mo_factor if backend in ("auto", "yourmt3") else 1.0
         raw_notes = (
             transcriber(transcription_audio)
             if transcriber is not None
-            else transcribe_audio(transcription_audio, backend=backend)
+            else transcribe_audio(transcription_audio, backend=backend, slow_mo_factor=effective_slow)
         )
 
         rough_bpm: float | None = None
         if bpm is None and (beat_res is None or not beat_res.downbeats):
             rough_bpm = estimate_audio_tempo(transcription_audio)
+
+        if bpm is not None:
+            resolved_bpm = bpm
+            resolved_offset = None
+            should_sync = False
+        elif beat_res is not None and beat_res.downbeats:
+            resolved_bpm = None
+            resolved_offset = None
+            should_sync = False
+        else:
+            if rough_bpm is not None:
+                pre_cleaned = cleanup_notes(raw_notes)
+                resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
+                should_sync = True
+            else:
+                resolved_bpm = None
+                resolved_offset = None
+                should_sync = True
+
+        score = build_score_from_notes(
+            raw_notes,
+            title=title or audio_path.stem,
+            bpm=resolved_bpm,
+            offset_sec=resolved_offset,
+            tuning_preset=tuning_preset,
+            capo=capo,
+            fret_mode=fret_mode,
+            anchor_fret=anchor_fret,
+            sync_bars=should_sync,
+            beat_track=beat_res,
+        )
+
+        # Stage 4: Optional DSP technique annotation (bends, vibrato, slides, hammer-ons/pull-offs)
+        if detect_techniques and transcriber is None and score.tracks and transcription_audio.exists():
+            try:
+                annotate_techniques_from_audio(
+                    transcription_audio,
+                    score.tracks[0].bars,
+                    bpm=score.tempo.bpm,
+                    offset_sec=score.tempo.offset_sec,
+                    time_signature=score.time_signature,
+                    sync_points=score.sync_points,
+                    min_midi=score.tuning[0] + score.capo,
+                )
+            except Exception:
+                pass
+        return score
     finally:
         if tmp_dir is not None:
             tmp_dir.cleanup()
-
-    if bpm is not None:
-        resolved_bpm = bpm
-        resolved_offset = None
-        should_sync = False
-    elif beat_res is not None and beat_res.downbeats:
-        resolved_bpm = None
-        resolved_offset = None
-        should_sync = False
-    else:
-        if rough_bpm is not None:
-            pre_cleaned = cleanup_notes(raw_notes)
-            resolved_bpm, resolved_offset = refine_tempo_and_offset(pre_cleaned, rough_bpm)
-            should_sync = True
-        else:
-            resolved_bpm = None
-            resolved_offset = None
-            should_sync = True
-
-    return build_score_from_notes(
-        raw_notes,
-        title=title or audio_path.stem,
-        bpm=resolved_bpm,
-        offset_sec=resolved_offset,
-        tuning_preset=tuning_preset,
-        capo=capo,
-        fret_mode=fret_mode,
-        anchor_fret=anchor_fret,
-        sync_bars=should_sync,
-        beat_track=beat_res,
-    )
 
 
 def main() -> None:

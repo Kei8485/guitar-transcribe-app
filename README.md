@@ -7,6 +7,10 @@ See [`docs/plan.md`](docs/plan.md) for the full architecture, pipeline, security
 = = start = =
 for frontend folder
 npm run dev
+
+for backend
+cd backend
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 = = = = = Folder Struction Explanation = = = = =
 .venv: Your isolated Python 3.11 environment holding installed packages like PyTorch and FastAPI (greyed out because Git ignores it).
 

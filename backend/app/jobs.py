@@ -12,6 +12,7 @@ from app.storage import LocalStorageService, transcode_to_mp3
 from pipeline.cli import transcribe_file_to_score
 from pipeline.frets import FretMode
 from pipeline.score import Score
+from pipeline.transcribe import TranscriberBackend
 
 JobStatus = Literal["queued", "processing", "ready", "failed"]
 
@@ -25,6 +26,7 @@ class JobOptions:
     title: str | None = None
     tuning: str = "auto"
     capo: int = 0
+    model: TranscriberBackend = "auto"
     fret_mode: FretMode = "adaptive"
     anchor_fret: int | None = None
     skip_separation: bool = False
@@ -68,6 +70,7 @@ def _default_pipeline_runner(
         title=options.title,
         tuning_preset=options.tuning,
         capo=options.capo,
+        backend=options.model,
         fret_mode=options.fret_mode,
         anchor_fret=options.anchor_fret,
         skip_separation=options.skip_separation,

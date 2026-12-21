@@ -157,3 +157,27 @@ def test_quantize_tracks_per_pitch_sustain_in_mixed_chord_across_barline():
     assert len(bar1_note_beats) == 1
     assert [n.pitch for n in bar1_note_beats[0].notes] == [64]
     assert bar1_note_beats[0].notes[0].tie is True
+
+
+def test_quantize_preserves_all_eight_32nd_notes_in_one_beat():
+    # 120 BPM => 1 quarter = 0.5s, 32nd note = 0.0625s. All 8 notes must survive!
+    pitches = [60, 62, 64, 65, 67, 69, 71, 72]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.0625, end_sec=(i + 0.85) * 0.0625, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    beat32 = [b for b in bars[0].beats if b.duration == 32 and not b.rest and b.notes]
+    assert [b.notes[0].pitch for b in beat32] == pitches
+
+
+def test_quantize_32nd_beat_preserves_order_on_collisions():
+    # 6 ascending notes clustered near the end of beat 0 must stay strictly ascending
+    pitches = [60, 61, 62, 63, 64, 65]
+    notes = [
+        RawNote(pitch=p, start_sec=0.18 + i * 0.045, end_sec=0.22 + i * 0.045, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    beat32 = [b for b in bars[0].beats if b.duration == 32 and not b.rest and b.notes]
+    assert [b.notes[0].pitch for b in beat32] == pitches

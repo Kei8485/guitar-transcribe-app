@@ -140,3 +140,21 @@ def test_dp_fret_assigner_preserves_partial_chord_tie_position():
     b0_59 = next(n for n in assigned[0].beats[0].notes if n.pitch == 59)
     b1_59 = assigned[0].beats[1].notes[0]
     assert (b0_59.string, b0_59.fret) == (b1_59.string, b1_59.fret)
+
+
+def test_dp_fret_assigner_supports_per_bar_anchors():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Same Am9 arpeggio (57, 60, 64, 67) in Bar 0 (anchor fret 5) and Bar 1 (anchor fret 12)
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.2, confidence=0.9)
+        for i, p in enumerate([57, 60, 64, 67])
+    ] + [
+        RawNote(pitch=p, start_sec=2.0 + i * 0.25, end_sec=2.0 + i * 0.25 + 0.2, confidence=0.9)
+        for i, p in enumerate([57, 60, 64, 67])
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    assigned = DpFretAssigner(bar_anchors={0: 5, 1: 12}).assign(bars, standard, capo=0)
+    bar0_frets = [n.fret for b in assigned[0].beats for n in b.notes]
+    bar1_frets = [n.fret for b in assigned[1].beats for n in b.notes]
+    assert all(4 <= f <= 9 for f in bar0_frets), f"Bar 0 expected 5-box, got {bar0_frets}"
+    assert all(11 <= f <= 16 for f in bar1_frets), f"Bar 1 expected 12-box, got {bar1_frets}"

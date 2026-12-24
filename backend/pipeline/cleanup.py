@@ -5,6 +5,88 @@ from dataclasses import replace
 from pipeline.score import RawNote
 
 
+def _collapse_overlapping_vibrato(notes: list[RawNote]) -> list[RawNote]:
+    """Collapse monophonic wide ±1 semitone vibrato chains before clash-smear removal."""
+    ordered = sorted(notes, key=lambda n: (n.start_sec, n.pitch))
+    out: list[RawNote] = []
+    i = 0
+    n = len(ordered)
+    while i < n:
+        start_n = ordered[i]
+        if start_n.duration_sec <= 0.30:
+            run = [start_n]
+            lo = hi = start_n.pitch
+            run_end = start_n.end_sec
+            j = i + 1
+            while j < n:
+                nxt = ordered[j]
+                if (
+                    nxt.duration_sec <= 0.30
+                    and max(hi, nxt.pitch) - min(lo, nxt.pitch) <= 1
+                    and (nxt.start_sec - run_end) <= 0.030
+                ):
+                    run.append(nxt)
+                    lo = min(lo, nxt.pitch)
+                    hi = max(hi, nxt.pitch)
+                    run_end = max(run_end, nxt.end_sec)
+                    j += 1
+                else:
+                    break
+
+            if (hi - lo) == 1:
+                lead_count = 1 if (run[0].pitch == hi and len(run) >= 6 and run[1].pitch == lo) else 0
+                core_start_idx = i + lead_count
+                core = run[lead_count:]
+                core_changes = sum(1 for a, b in zip(core, core[1:]) if a.pitch != b.pitch)
+                core_deep_overlaps = sum(
+                    1
+                    for a, b in zip(core, core[1:])
+                    if a.pitch != b.pitch
+                    and (b.start_sec - a.start_sec) >= 0.030
+                    and (b.start_sec - a.end_sec) <= -0.030
+                    and (a.end_sec - b.start_sec) >= 0.30 * min(a.duration_sec, b.duration_sec)
+                )
+                if len(core) >= 5 and core_changes >= 4 and core_deep_overlaps >= 2:
+                    absorbed_long_tail = False
+                    while j < n:
+                        nxt = ordered[j]
+                        gap = nxt.start_sec - run_end
+                        lo_ok = nxt.pitch == lo and gap <= (0.0 if absorbed_long_tail else 0.005)
+                        hi_ok = nxt.pitch == hi and gap <= 0.0
+                        if lo_ok or hi_ok:
+                            core.append(nxt)
+                            run_end = max(run_end, nxt.end_sec)
+                            if nxt.duration_sec > 0.30:
+                                absorbed_long_tail = True
+                            j += 1
+                        else:
+                            break
+                    core_start = core[0].start_sec
+                    core_end = max(r.end_sec for r in core)
+                    has_concurrent = any(
+                        not (core_start_idx <= idx < j)
+                        and other.start_sec < (core_end - 0.02)
+                        and other.end_sec > (core_start + 0.02)
+                        for idx, other in enumerate(ordered)
+                    )
+                    if not has_concurrent:
+                        if lead_count == 1:
+                            out.append(run[0])
+                        out.append(
+                            RawNote(
+                                pitch=core[0].pitch,
+                                start_sec=core_start,
+                                end_sec=core_end,
+                                confidence=max(r.confidence for r in core),
+                            )
+                        )
+                        i = j
+                        continue
+        out.append(start_n)
+        i += 1
+    return out
+
+
 def cleanup_notes(
     notes: list[RawNote],
     *,
@@ -85,6 +167,7 @@ def cleanup_notes(
                 break
 
     no_ghosts = [n for n, k in zip(merged, keep, strict=True) if k]
+    no_ghosts = _collapse_overlapping_vibrato(no_ghosts)
 
     # Step 3b: Drop simultaneous/near-simultaneous 1-semitone clash smears (slide-off / fret buzz)
     no_ghosts.sort(key=lambda n: (n.start_sec, -n.confidence, -n.duration_sec))
@@ -99,7 +182,13 @@ def cleanup_notes(
             if b.start_sec - a.end_sec > 0.02:
                 break
             overlap = min(a.end_sec, b.end_sec) - max(a.start_sec, b.start_sec)
-            if abs(a.pitch - b.pitch) == 1 and overlap > 0 and abs(a.start_sec - b.start_sec) >= 0.02:
+            # Legato transitions routinely overlap by a few frames. Only treat
+            # a semitone as a smear when most of the shorter note is buried.
+            if (
+                abs(a.pitch - b.pitch) == 1
+                and overlap > 0.5 * min(a.duration_sec, b.duration_sec)
+                and b.start_sec - a.start_sec >= 0.02
+            ):
                 # Keep the stronger / earlier-sustained note, drop the 1-semitone smear
                 score_a = a.confidence + min(0.3, a.duration_sec * 0.5)
                 score_b = b.confidence + min(0.3, b.duration_sec * 0.5)

@@ -14,7 +14,7 @@ Project guide for AI coding agents working in this repository.
 - **Backend (`backend/`):** Python **3.11** (NOT the system Python 3.14) + FastAPI + CUDA PyTorch (`backend/.venv`).
   - Always use `backend\.venv\Scripts\python.exe` / `pip.exe` (or `py -3.11`).
   - On this machine, `pip` requires `--use-feature=truststore` to use Windows' certificate store cleanly.
-  - **GPU limit:** RTX 3050 Ti (**4 GB VRAM**). Load one AI model per stage and free VRAM between stages (`del model; torch.cuda.empty_cache()`).
+  - **GPU limit:** Local RTX 3050 Ti (**4 GB VRAM**) for inference — load one AI model per stage and free VRAM between stages (`del model; torch.cuda.empty_cache()`). **Google Colab Pro** is available for cloud GPU training/fine-tuning.
   - **ffmpeg** is installed on Windows for audio normalization and video-to-audio stripping.
 
 ## Git & Review Rules (Strict)
@@ -39,3 +39,19 @@ Project guide for AI coding agents working in this repository.
 ## Verification Before Reporting Done
 - Backend: `backend\.venv\Scripts\python.exe -m pytest` and `ruff check .`
 - Frontend: `npx tsc --noEmit` and `npm.cmd run build`
+
+## Multi-Model Workflow & Token Discipline
+- **Planner & Architecture Advisor:** `gpt-6.3-astra` (`reasoningEffort: "medium"`) via Codex `delegate_task` — consult Astra for planning, architectural trade-offs, and hard blockers.
+- **Main Lead (Execution + Verification):** `Orchestrator (Neon)` / `Gemini Neon (Medium)` in the main chat.
+- **Parallel Coders & Test Writers:** `Gemini Helium (Medium)` (`Low` for simple unit tests/docs) via native `invoke_subagent` on strictly disjoint files.
+- **Hard DSP / DP Fallback:** `Gemini Helium (High)`, then `Gemini Neon (Medium)` (only if Helium Medium struggles on tricky math/DP).
+- **Independent Second-Opinion Auditor:** via Codex `delegate_task` — pass **diffs only**:
+  - **Routine diff audit:** `gpt-6.2-sol` (`reasoningEffort: "medium"`)
+  - **Risky diff audit** (`quantize`, `beats`/`sync`, `frets`, audio filters): `gpt-6.2-sol` (`reasoningEffort: "high"`)
+- **Read-Only Scans:** Always check `graphify` (`graphify-out/`) first and open only the exact files/lines needed — never reread the whole repo. Use `research` (`Gemini Helium Low`) for broader scans.
+- **Replay-First, GPU-Last:** Validate pipeline changes on the 2-second cached Round 2 replay (`backend/eval/data/round2/*.json`) + GuitarSet (1,315 notes) before running the 3-minute 12-recording `jtc_suite`.
+
+## Coding & Response Style
+- Follow `ponytail` by default: smallest clean change that solves the task, no over-engineering.
+- Follow `caveman` by default in main-chat replies: answer first, no fluff, keep every technical fact.
+- **Skip loading `caveman` on small subagents** — instruct them to keep replies to **5 bullets max**.

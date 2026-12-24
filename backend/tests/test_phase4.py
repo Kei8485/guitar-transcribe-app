@@ -9,9 +9,28 @@ import soundfile as sf
 
 from pipeline.beats import BeatTrackResult, track_beats, warp_notes_to_downbeats
 from pipeline.cli import transcribe_file_to_score
-from pipeline.quantize import quantize_to_bars
+from pipeline.quantize import _estimate_fast_run_bpm, _infer_pickup_bar_offset, quantize_to_bars
 from pipeline.score import RawNote
 from pipeline.separate import NoGuitarDetectedError, SeparationResult, separate_guitar_stem
+
+
+def test_fast_run_tempo_requires_consistent_opening_and_later_runs():
+    opening = [RawNote(60 + i, i * 0.15, (i + 1) * 0.15, 1) for i in range(5)]
+
+    def later(step):
+        return [RawNote(60 + i, 2 + i * step, 2 + (i + 1) * step, 1) for i in range(10)]
+
+    assert _estimate_fast_run_bpm(opening + later(0.15), 0, 105) == 100
+    assert _estimate_fast_run_bpm(opening + later(0.132), 0, 105) is None
+
+
+def test_pickup_landing_respects_phrase_and_chord_evidence():
+    starts = [0, 0.125, 0.25, 0.375, 0.5, 0.75, 1.5]
+    notes = [RawNote(60 + i, s, e, 1.0) for i, (s, e) in enumerate(zip(starts, starts[1:]))]
+    assert _infer_pickup_bar_offset(notes, 0, 120, 0, openers=[2.75]) == -1.25
+    assert _infer_pickup_bar_offset(notes, 0, 120, 0, openers=[2.0]) == 0
+    chord = [RawNote(60 + i, i * 0.005, 0.125, 1.0) for i in range(4)]
+    assert _infer_pickup_bar_offset(chord + [RawNote(67, 0.25, 1, 1.0)], 0, 120, 0) == 0
 
 
 def _write_wav(path: Path, samples: np.ndarray, sr: int = 16000) -> Path:
@@ -74,6 +93,45 @@ def test_track_beats_rebuilds_bars_from_beats_when_downbeats_halve(tmp_path: Pat
     res = track_beats(tmp_path / "halfbar.wav", tracker_fn=lambda _p: (beats, downbeats))
     assert 124.0 <= res.bpm <= 126.0
     assert res.downbeats == [pytest.approx(0.24), pytest.approx(2.16), pytest.approx(4.08), pytest.approx(6.00)]
+
+
+def test_half_bars_do_not_invent_a_waltz(tmp_path: Path):
+    beats = [i * 0.5 for i in range(25)]
+    downbeats = [0, 2, 4, 6, 8, 9, 10, 11, 12]
+    result = track_beats(tmp_path / "mixed.wav", tracker_fn=lambda _: (beats, downbeats))
+    assert result.time_signature == (4, 4)
+    assert result.downbeats == [0, 2, 4, 6, 8, 10, 12]
+
+
+def test_short_pickup_keeps_spacing_and_round_trips_to_audio():
+    from pipeline.techniques import _score_time_to_audio_sec
+
+    notes = [RawNote(60 + i, t, t + 0.1, 1) for i, t in enumerate([0.25, 0.375, 0.5, 1])]
+    warped, off, points = warp_notes_to_downbeats(notes, [1, 3, 5], bpm=120)
+    assert off == -1
+    assert [p.time_sec for p in points] == [0, 2, 4, 6]
+    assert [(n.start_sec - off) * 2 for n in warped] == [2.5, 2.75, 3, 4]
+    for actual, original in zip(warped, notes, strict=True):
+        assert _score_time_to_audio_sec(actual.start_sec - off, 2, off, points) == original.start_sec
+
+
+@pytest.mark.parametrize("accent", [True, False])
+def test_downbeat_phase_preserves_first_bar_and_requires_evidence(tmp_path, monkeypatch, accent):
+    sr = 16000
+    beats = [0.5 * i for i in range(32)]
+    reported = beats[3::4]
+    expected = beats[1::4]
+    samples = np.zeros(16 * sr, dtype=np.float32)
+    if accent:
+        t = np.arange(sr // 4) / sr
+        kick = 0.8 * np.exp(-18 * t) * np.sin(2 * np.pi * 80 * t)
+        for onset in expected:
+            start = int(onset * sr)
+            samples[start:start + len(t)] = kick
+    path = _write_wav(tmp_path / "phase.wav", samples, sr)
+    monkeypatch.setattr("pipeline.beats._run_beat_this", lambda _: (beats, reported))
+    assert track_beats(path).downbeats == (expected if accent else reported)
+    assert track_beats(path, tracker_fn=lambda _: (beats, reported)).downbeats == reported
 
 
 def test_warp_notes_to_downbeats_handles_variable_tempo():

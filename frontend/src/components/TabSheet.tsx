@@ -104,6 +104,8 @@ function createStudioSettings(opts: {
   settings.player.enableUserInteraction = opts.enablePlayer;
   if (opts.enablePlayer) {
     settings.player.soundFont = '/alphatab/soundfont/sonivox.sf3';
+    settings.player.bufferTimeInMilliseconds = 2000;
+    settings.player.positionUpdateIntervalInMilliseconds = 40;
     if (opts.scrollEl) {
       settings.player.scrollElement = opts.scrollEl;
     }
@@ -155,6 +157,8 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
   const lastFiredBeatRef = useRef<number>(-1);
   const lastRawTickRef = useRef<number>(0);
   const lastSyncWallMsRef = useRef<number>(0);
+  const pendingHardSeekRef = useRef<boolean>(true);
+  const prevPlayingRef = useRef<boolean>(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const countInTimerRef = useRef<number | null>(null);
   const [secondaryReady, setSecondaryReady] = useState(false);
@@ -232,6 +236,19 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
     });
 
     api.playerPositionChanged.on((e) => {
+      // Update tick/wall refs BEFORE setTime() so audio-sync useEffect always reads the current tick
+      const prevTick = lastRawTickRef.current;
+      const isLoopWrap = e.currentTick < prevTick - 480;
+      const isTickJump = Math.abs(e.currentTick - prevTick) > 480;
+      if (isLoopWrap) {
+        lastFiredBeatRef.current = Math.floor(e.currentTick / 960) - 1;
+      }
+      if (isLoopWrap || ((e as { isSeek?: boolean }).isSeek && isTickJump)) {
+        pendingHardSeekRef.current = true;
+      }
+      lastRawTickRef.current = e.currentTick;
+      lastSyncWallMsRef.current = performance.now();
+
       setTime(e.currentTime, e.endTime);
 
       // Keep secondary (Rhythm) cursor visually locked to primary's exact tick (zero drift)
@@ -239,13 +256,6 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       if (sec && sec.isReadyForPlayback) {
         sec.tickPosition = e.currentTick;
       }
-
-      // Detect actual backward seek or loop wrap (> half a beat backwards)
-      if (e.currentTick < lastRawTickRef.current - 480) {
-        lastFiredBeatRef.current = Math.floor(e.currentTick / 960) - 1;
-      }
-      lastRawTickRef.current = e.currentTick;
-      lastSyncWallMsRef.current = performance.now();
     });
 
     api.playedBeatChanged.on((beat) => {
@@ -280,6 +290,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       lastRawTickRef.current = tick;
       lastFiredBeatRef.current = Math.floor(tick / 960) - 1;
       lastSyncWallMsRef.current = performance.now();
+      pendingHardSeekRef.current = true;
       if (secondaryApiRef.current) {
         secondaryApiRef.current.tickPosition = tick;
       }
@@ -398,6 +409,7 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       lastRawTickRef.current = tick;
       lastFiredBeatRef.current = Math.floor(tick / 960) - 1;
       lastSyncWallMsRef.current = performance.now();
+      pendingHardSeekRef.current = true;
       if (primaryApiRef.current) {
         primaryApiRef.current.tickPosition = tick;
       }
@@ -471,49 +483,93 @@ export function TabSheet({ apiHandleRef }: TabSheetProps) {
       if (audioElRef.current) {
         audioElRef.current.pause();
       }
+      pendingHardSeekRef.current = true;
+      prevPlayingRef.current = false;
       return;
     }
 
     if (!audioElRef.current) {
-      audioElRef.current = new Audio();
+      const el = new Audio();
+      el.preload = 'auto';
+      audioElRef.current = el;
     }
     const audio = audioElRef.current;
     const resolvedSrc = new URL(activeUrl, window.location.href).href;
     if (audio.src !== resolvedSrc) {
       audio.src = activeUrl;
+      audio.load();
+      pendingHardSeekRef.current = true;
     }
     audio.volume = synthVolume;
 
+    const wasPlaying = prevPlayingRef.current;
+    prevPlayingRef.current = isPlaying;
+    if (isPlaying && !wasPlaying) {
+      pendingHardSeekRef.current = true;
+    }
+
+    // AlphaTex exports rounded integer tempo; scale audio rate by effectiveBpm/scoreBpm to avoid fractional-BPM drift
+    const scoreBpm = Math.max(20, score.tempo.bpm);
+    const effectiveBpm = Math.max(20, Math.round(scoreBpm));
+    const tempoRatio = effectiveBpm / scoreBpm;
     const barSec =
-      (60 / Math.max(20, score.tempo.bpm)) *
+      (60 / scoreBpm) *
       score.timeSignature[0] *
       (4 / Math.max(1, score.timeSignature[1]));
-    // Derive unscaled score seconds from alphaTab MIDI ticks (960 ticks/quarter) so 0.5x/1.5x speed stays synced
-    const scoreSec = (lastRawTickRef.current / 960) * (60 / Math.max(20, score.tempo.bpm));
+    const elapsedMs =
+      isPlaying && lastSyncWallMsRef.current > 0
+        ? Math.max(0, Math.min(250, performance.now() - lastSyncWallMsRef.current))
+        : 0;
+    const extrapolatedTick = lastRawTickRef.current + (960 * effectiveBpm * speed * elapsedMs) / 60000;
+    const scoreSec = (extrapolatedTick / 960) * (60 / scoreBpm);
     const pts = score.syncPoints;
     const baseOffset = pts.length > 0 && pts[0].timeSec === 0 ? score.tempo.offsetSec : 0;
     let targetSec = scoreSec + score.tempo.offsetSec;
-    let localRateScale = 1;
+    let localRateScale = tempoRatio;
     if (pts.length >= 2) {
       const barFloat = scoreSec / Math.max(0.05, barSec);
       const idx = Math.min(pts.length - 2, Math.max(0, Math.floor(barFloat)));
       const frac = barFloat - idx;
       const segDur = Math.max(0.05, pts[idx + 1].timeSec - pts[idx].timeSec);
       targetSec = baseOffset + pts[idx].timeSec + frac * segDur;
-      localRateScale = Math.max(0.5, Math.min(2.0, segDur / Math.max(0.05, barSec)));
+      localRateScale = Math.max(0.5, Math.min(2.0, (segDur / Math.max(0.05, barSec)) * tempoRatio));
     } else if (pts.length === 1) {
       targetSec = baseOffset + pts[0].timeSec + scoreSec;
     }
 
-    audio.playbackRate = Math.max(0.25, Math.min(2.5, speed * localRateScale));
-
-    if (Math.abs(audio.currentTime - targetSec) > 0.14) {
-      audio.currentTime = Math.max(0, targetSec);
+    // A pickup bar can start before the recording. Wait through the written rest.
+    if (targetSec < 0) {
+      audio.pause();
+      if (audio.currentTime !== 0) audio.currentTime = 0;
+      pendingHardSeekRef.current = true;
+      return;
     }
 
-    if (isPlaying && audio.paused) {
+    // Hard-seek ONLY on initial alignment, explicit seeks, loop wraps, source changes, or play/restart
+    if (pendingHardSeekRef.current) {
+      if (audio.readyState >= 1) {
+        audio.currentTime = Math.max(0, targetSec);
+        pendingHardSeekRef.current = false;
+      }
+      const baseRate = Math.max(0.25, Math.min(2.5, speed * localRateScale));
+      if (Math.abs(audio.playbackRate - baseRate) > 0.015) {
+        audio.playbackRate = baseRate;
+      }
+    } else {
+      // Continuous playback: bounded proportional rate correction (zero unintended backward seeks)
+      const drift = targetSec - audio.currentTime;
+      const corr = Math.abs(drift) > 0.03 ? Math.max(-0.08, Math.min(0.08, drift * 0.45)) : 0;
+      const desiredRate = Math.max(0.25, Math.min(2.5, speed * localRateScale * (1 + corr)));
+      if (Math.abs(audio.playbackRate - desiredRate) > 0.015) {
+        audio.playbackRate = desiredRate;
+      }
+    }
+
+    const pastAudioEnd =
+      Number.isFinite(audio.duration) && audio.duration > 0 && targetSec >= audio.duration - 0.05;
+    if (isPlaying && audio.paused && !pastAudioEnd && !audio.ended) {
       void audio.play().catch(() => {});
-    } else if (!isPlaying && !audio.paused) {
+    } else if ((!isPlaying || pastAudioEnd) && !audio.paused) {
       audio.pause();
     }
   }, [audioSource, audioUrls, isPlaying, speed, synthVolume, currentTimeMs, score]);

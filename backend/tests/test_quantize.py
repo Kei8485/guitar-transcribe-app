@@ -82,6 +82,14 @@ def test_refine_tempo_and_offset_recovers_16th_tempo_and_keeps_first_note():
     assert offset <= 0.65 + step * 0.45
 
 
+def test_regular_run_with_irregular_tail_keeps_its_pulse():
+    times = [0.65 + i * 0.2 + (i % 2) * 0.012 for i in range(40)]
+    times.extend([8.81, 9.4, 10.08, 10.43, 10.87, 11.4])
+    notes = [RawNote(60 + i % 7, t, t + 0.19, 1) for i, t in enumerate(times)]
+    bpm, offset = refine_tempo_and_offset(notes, initial_bpm=99)
+    assert bpm == 75 and offset == 0.65
+
+
 def test_align_notes_to_bar_sync_points_tracks_tempo_drift():
     # 6 bars starting at 112 BPM and speeding up ~4% so final bar would lag constant-BPM grid
     notes: list[RawNote] = []
@@ -181,3 +189,73 @@ def test_quantize_32nd_beat_preserves_order_on_collisions():
     bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4), is_lead=True)
     beat32 = [b for b in bars[0].beats if b.duration == 32 and not b.rest and b.notes]
     assert [b.notes[0].pitch for b in beat32] == pitches
+
+
+def test_quantize_eighth_note_passage_snaps_laid_back_note_to_eighth_grid():
+    # Pure 8th-note passage at 120 BPM (8th = 0.25s) with one note laid back by 0.17 beats
+    # (beat 1.67 instead of 1.50) should snap to the 8th-note grid (beat 1.50), not a 16th off-beat.
+    notes = [
+        RawNote(pitch=60 + (i % 5), start_sec=(0.25 * i) + (0.085 if i == 3 else 0.0), end_sec=(0.25 * (i + 1)) - 0.02, confidence=0.9)
+        for i in range(10)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    bar0_durs = [b.duration for b in bars[0].beats[:4]]
+    assert bar0_durs == [8, 8, 8, 8]
+    assert all(not b.dotted for b in bars[0].beats[:4])
+
+
+def test_quantize_detects_four_note_sextuplet_beat_without_affecting_straight_16ths():
+    # 120 BPM => quarter = 0.5s, sextuplet step = 0.5 / 6
+    step6 = 0.5 / 6.0
+    sext_notes = [
+        RawNote(pitch=60 + i, start_sec=(i + 1) * step6, end_sec=(i + 1.8) * step6, confidence=0.9)
+        for i in range(4)
+    ]
+    bars = quantize_to_bars(sext_notes, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    tuplet_beats = [b for b in bars[0].beats[:6] if b.tuplet == 3]
+    assert len(tuplet_beats) == 6
+    assert [b.notes[0].pitch for b in tuplet_beats if not b.rest and b.notes] == [60, 61, 62, 63]
+
+    # Four straight 16ths in one beat must remain straight 16ths (not sextuplets)
+    step16 = 0.5 / 4.0
+    straight = [
+        RawNote(pitch=60 + i, start_sec=i * step16, end_sec=(i + 0.85) * step16, confidence=0.9)
+        for i in range(4)
+    ]
+    straight_bars = quantize_to_bars(straight, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    assert all(b.tuplet is None for b in straight_bars[0].beats)
+
+    # Swung 16ths on {0, 1, 3, 4} sextuplet slots lack 3 consecutive slots -> must NOT become sextuplets
+    swung = [
+        RawNote(pitch=60 + i, start_sec=s * step6, end_sec=(s + 0.8) * step6, confidence=0.9)
+        for i, s in enumerate((0, 1, 3, 4))
+    ]
+    swung_bars = quantize_to_bars(swung, bpm=120.0, time_signature=(4, 4), is_lead=True)
+    assert all(b.tuplet is None for b in swung_bars[0].beats)
+
+
+def test_refine_tempo_and_offset_is_time_translation_invariant():
+    """Shifting all notes by leading intro silence (e.g. +4.5945s video title card) must keep identical BPM."""
+    from pipeline.quantize import refine_tempo_and_offset
+
+    # 105 BPM (quarter = 0.571428s, 16th = 0.142857s) phrase with pickup notes
+    q = 60.0 / 105.0
+    s16 = q / 4.0
+    base_starts = [
+        0.47, 0.47 + s16, 0.47 + 2 * s16, 0.47 + 3 * s16, 0.47 + 4 * s16,
+        0.47 + 6 * s16, 0.47 + 8 * s16, 0.47 + 12 * s16,
+        0.47 + 16 * s16, 0.47 + 18 * s16, 0.47 + 20 * s16, 0.47 + 24 * s16,
+    ]
+    base_notes = [
+        RawNote(pitch=67 + (i % 5), start_sec=t, end_sec=t + 0.13, confidence=0.85)
+        for i, t in enumerate(base_starts)
+    ]
+    shift = 4.5945
+    shifted_notes = [
+        RawNote(pitch=n.pitch, start_sec=n.start_sec + shift, end_sec=n.end_sec + shift, confidence=n.confidence)
+        for n in base_notes
+    ]
+    bpm_a, off_a = refine_tempo_and_offset(base_notes, initial_bpm=103.0)
+    bpm_b, off_b = refine_tempo_and_offset(shifted_notes, initial_bpm=103.0)
+    assert bpm_a == bpm_b
+    assert abs((off_b - off_a) - shift) < 1e-3

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from itertools import product
+import math
 from typing import Literal, Protocol
 
 from pipeline.score import Bar, Note, RawNote
@@ -112,6 +113,33 @@ def _fingering_center(combo: tuple[tuple[int, int], ...]) -> float:
     return sum(fretted) / len(fretted)
 
 
+def _expand_box_states(
+    opts: list[tuple[tuple[int, int], ...]],
+) -> list[tuple[int, int, float]]:
+    """Expand chord/note fingerings into (option_idx, hand_pos, stretch_pen) states.
+
+    `hand_pos` (1..21) is the index-finger fret of a 4-fret hand box [hand_pos, hand_pos + 3].
+    """
+    states: list[tuple[int, int, float]] = []
+    for o_idx, combo in enumerate(opts):
+        fretted = [f for _, f in combo if f > 0]
+        if not fretted:
+            states.append((o_idx, 1, 0.0))
+            continue
+        fmin, fmax = min(fretted), max(fretted)
+        if fmax - fmin > 4:
+            states.append((o_idx, max(1, min(21, fmin)), (fmax - fmin - 4) * 0.8))
+            continue
+        lo = max(1, fmax - 3)
+        hi = min(21, fmin)
+        for p in range(lo, hi + 1):
+            states.append((o_idx, p, 0.0))
+        stretch_pos = fmax - 4
+        if fmax - fmin <= 4 and stretch_pos >= 1 and stretch_pos < lo:
+            states.append((o_idx, stretch_pos, 0.6))
+    return states
+
+
 def _local_cost(
     combo: tuple[tuple[int, int], ...],
     *,
@@ -153,6 +181,39 @@ def _local_cost(
     return span * 1.5 + open_pen + zone_pen + high_fret_pen + wound_pen
 
 
+def _visual_box_cost(
+    combo: tuple[tuple[int, int], ...],
+    hand_pos: int,
+    hint: tuple[float, float, float] | None,
+    *,
+    capo: int = 0,
+    weight: float = 0.8,
+    min_conf: float = 0.6,
+) -> float:
+    """Soft visual prior penalizing fretted notes outside the observed visual box [L, H]."""
+    if hint is None:
+        return 0.0
+    low, high, q = hint
+    if not (math.isfinite(low) and math.isfinite(high) and math.isfinite(q)):
+        return 0.0
+    if q < min_conf or low > high:
+        return 0.0
+    fretted = [f + capo for _, f in combo if f > 0]
+    if not fretted:
+        return 0.0
+    # Penalize each fretted note's distance outside [L - 1.2, H + 1.2] (absorbs +-1 fret MediaPipe jitter while still catching 4-5 fret string shifts)
+    lo_pad = low - 1.2
+    hi_pad = high + 1.2
+    note_dist = sum(max(0.0, lo_pad - f, f - hi_pad) for f in fretted) / len(fretted)
+    # Also add gentle hand-box distance when the entire 4-fret box [p, p+3] is disjoint from [L, H]
+    phys_pos = hand_pos + capo
+    box_dist = max(0.0, low - (phys_pos + 3.0), phys_pos - high)
+    dist = max(note_dist, box_dist)
+    if dist <= 0.0:
+        return 0.0
+    return weight * q * min(6.0, dist)
+
+
 class DpFretAssigner:
     """Viterbi / Dynamic Programming solver for ergonomic guitar string/fret assignment."""
 
@@ -179,6 +240,9 @@ class DpFretAssigner:
         mode: FretMode | None = None,
         anchor_fret: int | None = None,
         bar_anchors: dict[int, int] | None = None,
+        visual_hints: dict[tuple[int, int], tuple[float, float, float]] | None = None,
+        visual_weight: float = 0.8,
+        visual_min_conf: float = 0.6,
     ) -> list[Bar]:
         closed_pos = self.prefer_closed_position if prefer_closed_position is None else prefer_closed_position
         active_mode = self.mode if mode is None else mode
@@ -225,24 +289,43 @@ class DpFretAssigner:
                 return "position_lock", per_bar_anchors[bar_i]
             return active_mode, lock_fret
 
-        # Forward DP pass
+        # 2D Viterbi DP pass over (option_idx, hand_pos) states
+        beat_states = [_expand_box_states(opts) for opts in beat_options]
         m0, a0 = _step_mode_and_anchor(0)
+        h0 = visual_hints.get((beat_refs[0][0], beat_refs[0][1])) if visual_hints else None
         dp_costs: list[list[float]] = [
             [
-                _local_cost(c, prefer_closed_position=closed_pos, mode=m0, anchor_fret=a0)
-                for c in beat_options[0]
+                _local_cost(
+                    beat_options[0][o_idx],
+                    prefer_closed_position=closed_pos,
+                    mode=m0,
+                    anchor_fret=a0,
+                )
+                + stretch_pen
+                + _visual_box_cost(
+                    beat_options[0][o_idx],
+                    pos,
+                    h0,
+                    capo=capo,
+                    weight=visual_weight,
+                    min_conf=visual_min_conf,
+                )
+                for o_idx, pos, stretch_pen in beat_states[0]
             ]
         ]
-        backptr: list[list[int]] = [[-1] * len(beat_options[0])]
+        backptr: list[list[int]] = [[-1] * len(beat_states[0])]
 
         for t in range(1, len(beat_options)):
             prev_opts = beat_options[t - 1]
             curr_opts = beat_options[t]
+            prev_states = beat_states[t - 1]
+            curr_states = beat_states[t]
             step_mode, step_anchor = _step_mode_and_anchor(t)
             _, prev_anchor = _step_mode_and_anchor(t - 1)
             anchor_changed = step_anchor is not None and prev_anchor is not None and step_anchor != prev_anchor
             curr_notes = beat_refs[t][2]
             prev_notes = beat_refs[t - 1][2]
+            ht = visual_hints.get((beat_refs[t][0], beat_refs[t][1])) if visual_hints else None
             prev_pitch_idx = {n.pitch: idx for idx, n in enumerate(prev_notes)}
             tied_pairs = [
                 (c_n_idx, prev_pitch_idx[n.pitch])
@@ -250,64 +333,66 @@ class DpFretAssigner:
                 if n.tie and n.pitch in prev_pitch_idx
             ]
             all_notes_tied = bool(tied_pairs) and len(tied_pairs) == len(curr_notes)
+            base_locals = [
+                _local_cost(c, prefer_closed_position=closed_pos, mode=step_mode, anchor_fret=step_anchor)
+                for c in curr_opts
+            ]
             cur_costs: list[float] = []
             cur_prev: list[int] = []
 
-            for c_idx, c in enumerate(curr_opts):
-                c_center = _fingering_center(c)
-                loc = _local_cost(
-                    c, prefer_closed_position=closed_pos, mode=step_mode, anchor_fret=step_anchor
+            for c_oi, c_pos, c_stretch in curr_states:
+                c = curr_opts[c_oi]
+                loc = (
+                    base_locals[c_oi]
+                    + c_stretch
+                    + _visual_box_cost(c, c_pos, ht, capo=capo, weight=visual_weight, min_conf=visual_min_conf)
                 )
                 best_val = float("inf")
                 best_p = 0
-                for p_idx, p in enumerate(prev_opts):
+                for p_s_idx, (p_oi, p_pos, _) in enumerate(prev_states):
+                    p = prev_opts[p_oi]
                     tie_pen = 0.0
                     if tied_pairs:
                         if any(c[ci] != p[pi] for ci, pi in tied_pairs):
                             tie_pen = 1e6
                         if all_notes_tied:
-                            val = dp_costs[t - 1][p_idx] + tie_pen
+                            val = dp_costs[t - 1][p_s_idx] + tie_pen + abs(c_pos - p_pos) * 0.5
                             if val < best_val:
                                 best_val = val
-                                best_p = p_idx
+                                best_p = p_s_idx
                             continue
 
-                    p_center = _fingering_center(p)
-                    # Open strings are natural in low positions (<= 5) but penalize high-fret -> open teleports
-                    if c_center == 0.0 and p_center == 0.0:
+                    hdist = abs(c_pos - p_pos)
+                    if anchor_changed:
+                        shift = hdist * 0.10
+                    elif hdist == 0:
                         shift = 0.0
-                    elif c_center == 0.0:
-                        shift = p_center * 0.35 if (p_center <= 5.0 and not closed_pos) else p_center * 0.75
-                    elif p_center == 0.0:
-                        shift = c_center * 0.35 if (c_center <= 5.0 and not closed_pos) else c_center * 0.75
+                    elif closed_pos:
+                        shift = 0.6 + hdist * 0.55
                     else:
-                        dist = abs(c_center - p_center)
-                        if anchor_changed:
-                            shift = dist * 0.10
-                        elif closed_pos:
-                            shift = dist * 0.35 if dist <= 3.0 else 1.05 + (dist - 3.0) * 1.8
-                        else:
-                            shift = dist * 0.45 if dist <= 3.0 else 1.35 + (dist - 3.0) * 2.2
+                        shift = 0.4 + hdist * 0.45
 
-                    # Discourage horizontal leaps (>=5 frets, outside a 4-fret box) on the SAME string
-                    same_string_leap = 0.0
-                    legato_bonus = 0.0
+                    # Single-note ergonomics: string skips, same-string leaps, and legato bonus
+                    erg_pen = 0.0
                     if len(c) == 1 and len(p) == 1:
-                        same_str = c[0][0] == p[0][0]
+                        sdiff = abs(c[0][0] - p[0][0])
+                        if sdiff >= 2:
+                            erg_pen += (sdiff - 1) * 0.35
+                        same_str = sdiff == 0
                         fret_jump = abs(c[0][1] - p[0][1])
                         if same_str and fret_jump >= 5 and c[0][1] > 0 and p[0][1] > 0:
-                            same_string_leap = fret_jump * 0.85
+                            erg_pen += fret_jump * 0.85
                         elif active_mode == "legato":
                             if same_str and 1 <= fret_jump <= 4 and c[0][1] > 0 and p[0][1] > 0:
                                 # Reward same-string hammer-on / pull-off runs (e.g. 8-10-12)
-                                legato_bonus = -0.75
+                                erg_pen -= 0.75
                             elif not same_str and abs(curr_notes[0].pitch - prev_notes[0].pitch) <= 4:
-                                legato_bonus = 0.45
+                                erg_pen += 0.45
 
-                    val = dp_costs[t - 1][p_idx] + tie_pen + shift + same_string_leap + legato_bonus + loc
+                    val = dp_costs[t - 1][p_s_idx] + tie_pen + shift + erg_pen + loc
                     if val < best_val:
                         best_val = val
-                        best_p = p_idx
+                        best_p = p_s_idx
                 cur_costs.append(best_val)
                 cur_prev.append(best_p)
 
@@ -315,15 +400,15 @@ class DpFretAssigner:
             backptr.append(cur_prev)
 
         # Backtrack optimal path
-        chosen_indices = [0] * len(beat_options)
-        chosen_indices[-1] = min(range(len(dp_costs[-1])), key=lambda k: dp_costs[-1][k])
+        chosen_states = [0] * len(beat_options)
+        chosen_states[-1] = min(range(len(dp_costs[-1])), key=lambda k: dp_costs[-1][k])
         for t in range(len(beat_options) - 1, 0, -1):
-            chosen_indices[t - 1] = backptr[t][chosen_indices[t]]
+            chosen_states[t - 1] = backptr[t][chosen_states[t]]
 
         # Apply assigned (string, fret) back onto Beat notes
         note_counter = 1
         for t, (b_idx, bt_idx, notes) in enumerate(beat_refs):
-            combo = beat_options[t][chosen_indices[t]]
+            combo = beat_options[t][beat_states[t][chosen_states[t]][0]]
             assigned: list[Note] = []
             for note, (s, f) in zip(notes, combo, strict=True):
                 assigned.append(

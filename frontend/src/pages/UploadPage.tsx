@@ -342,8 +342,8 @@ export function UploadPage() {
                     onChange={(e) => setModel(e.target.value as typeof model)}
                     className="studio-select h-9 w-full px-3"
                   >
-                    <option value="auto">Auto (YourMT3+ default)</option>
-                    <option value="yourmt3">YourMT3+ (best durations)</option>
+                    <option value="auto">Auto (Guitar-FL first)</option>
+                    <option value="yourmt3">YourMT3+</option>
                     <option value="guitar_fl">Guitar-FL (fast)</option>
                     <option value="basic_pitch">Basic Pitch (lightweight)</option>
                   </select>

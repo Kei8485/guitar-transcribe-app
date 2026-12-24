@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import gc
+from contextlib import contextmanager
+import io
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -16,6 +19,7 @@ TranscriberBackend = Literal["auto", "yourmt3", "guitar_fl", "guitar_gaps", "bas
 
 _GUITAR_MODEL_CACHE: dict[tuple[str, str], object] = {}
 _YOURMT3_MODEL_CACHE: dict[str, object] = {}
+logger = logging.getLogger(__name__)
 
 
 class AudioNormalizationError(RuntimeError):
@@ -103,9 +107,35 @@ def transcribe_with_basic_pitch(
     return raw_notes
 
 
+def _resolve_guitar_checkpoint(checkpoint: str) -> str:
+    """Resolve a local fine-tuned checkpoint path or download the pretrained HF checkpoint."""
+    if checkpoint == "guitar-fl.pth":
+        env_override = os.environ.get("GUITAR_FL_CHECKPOINT", "").strip()
+        if env_override and Path(env_override).is_file():
+            return env_override
+        local_ft = Path(__file__).resolve().parent.parent / "models" / "guitar-fl-finetuned.pth"
+        if local_ft.is_file():
+            return str(local_ft)
+    cand_path = Path(checkpoint)
+    if cand_path.is_file():
+        return str(cand_path)
+
+    from huggingface_hub import hf_hub_download
+
+    try:
+        return hf_hub_download(
+            repo_id="xavriley/midi-transcription-models",
+            filename=checkpoint,
+            local_files_only=True,
+        )
+    except Exception:
+        return hf_hub_download(repo_id="xavriley/midi-transcription-models", filename=checkpoint)
+
+
 def _get_guitar_model(checkpoint: str = "guitar-fl.pth", device: str = "auto"):
-    """Load and cache a PyTorch guitar transcription model from xavriley/midi-transcription-models."""
-    cache_key = (checkpoint, device)
+    """Load and cache a PyTorch guitar transcription model (local fine-tuned or HF pretrained)."""
+    ckpt_path = _resolve_guitar_checkpoint(checkpoint)
+    cache_key = (ckpt_path, device)
     if cache_key in _GUITAR_MODEL_CACHE:
         return _GUITAR_MODEL_CACHE[cache_key]
 
@@ -116,17 +146,8 @@ def _get_guitar_model(checkpoint: str = "guitar-fl.pth", device: str = "auto"):
     except ImportError:
         pass
 
-    from huggingface_hub import hf_hub_download
     from hf_midi_transcription import MidiTranscriptionModel
 
-    try:
-        ckpt_path = hf_hub_download(
-            repo_id="xavriley/midi-transcription-models",
-            filename=checkpoint,
-            local_files_only=True,
-        )
-    except Exception:
-        ckpt_path = hf_hub_download(repo_id="xavriley/midi-transcription-models", filename=checkpoint)
     model = MidiTranscriptionModel(
         instrument="guitar",
         checkpoint_path=ckpt_path,
@@ -146,20 +167,28 @@ def transcribe_with_guitar_model(
     checkpoint: str = "guitar-fl.pth",
     device: str = "auto",
 ) -> list[RawNote]:
-    """Run PyTorch GPU guitar transcription model (guitar-fl or guitar-gaps) and return RawNotes."""
+    """Run PyTorch GPU guitar transcription model with automatic CPU fallback on CUDA errors."""
     try:
         import librosa
     except ImportError as exc:
         raise RuntimeError("librosa is required for GPU guitar transcription.") from exc
-
-    model = _get_guitar_model(checkpoint=checkpoint, device=device)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         wav_path = Path(tmpdir) / "normalized_16k.wav"
         midi_path = Path(tmpdir) / "out.mid"
         normalize_to_wav(audio_path, wav_path, sample_rate=16000)
         audio_arr, _ = librosa.load(str(wav_path), sr=16000, mono=True)
-        _, result = model.transcribe_audio_array(audio_arr, str(midi_path), activations=True)
+        try:
+            model = _get_guitar_model(checkpoint=checkpoint, device=device)
+            _, result = model.transcribe_audio_array(audio_arr, str(midi_path), activations=True)
+        except RuntimeError as exc:
+            err_msg = str(exc).lower()
+            if device == "cpu" or ("cuda" not in err_msg and "out of memory" not in err_msg):
+                raise
+            logger.warning("CUDA error during Guitar-FL inference (%s); retrying on CPU", exc)
+            release_transcriber_vram()
+            model = _get_guitar_model(checkpoint=checkpoint, device="cpu")
+            _, result = model.transcribe_audio_array(audio_arr, str(midi_path), activations=True)
 
     events = result.get("est_note_events", [])
     raw_notes: list[RawNote] = []
@@ -266,6 +295,25 @@ def _get_yourmt3_model(device: str = "auto"):
     return model
 
 
+@contextmanager
+def _model_console():
+    """Keep YourMT3's timer emoji from aborting inference on Windows pipes."""
+    stream = sys.stdout
+    if (
+        not isinstance(stream, io.TextIOWrapper)
+        or stream.errors not in ("strict", "surrogateescape")
+        or stream.encoding.lower() in ("utf-8", "utf8")
+    ):
+        yield
+        return
+    previous = stream.errors
+    stream.reconfigure(errors="backslashreplace")
+    try:
+        yield
+    finally:
+        stream.reconfigure(errors=previous)
+
+
 def transcribe_with_yourmt3(
     audio_path: Path,
     *,
@@ -287,10 +335,11 @@ def transcribe_with_yourmt3(
             from model_helper import transcribe as ymt3_transcribe
 
             track_name = f"ymt3_{os.getpid()}_{abs(hash(str(audio_path))) % 100000}"
-            mid_rel = ymt3_transcribe(
-                model,
-                {"filepath": str(wav_path.resolve()), "track_name": track_name},
-            )
+            with _model_console():
+                mid_rel = ymt3_transcribe(
+                    model,
+                    {"filepath": str(wav_path.resolve()), "track_name": track_name},
+                )
             mid_path = (root / mid_rel).resolve()
         finally:
             os.chdir(orig_cwd)
@@ -381,7 +430,7 @@ def transcribe_audio(
                     for n in slow_notes
                 ]
         except AudioNormalizationError:
-            pass
+            logger.warning("Audio stretch failed, retrying at original speed", exc_info=True)
     if backend == "yourmt3":
         return transcribe_with_yourmt3(audio_path)
     if backend == "guitar_fl":
@@ -398,26 +447,26 @@ def transcribe_audio(
             maximum_frequency=maximum_frequency,
         )
 
-    # auto: prefer YourMT3+ (highest onset & duration F1 in docs/eval.md) > Guitar-FL > Basic Pitch
+    # Guitar-FL retained more attacks in the paired lead-guitar tab benchmark.
+    try:
+        return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
+    except Exception:
+        logger.warning("Guitar-FL failed, trying the next available model", exc_info=True)
+        release_transcriber_vram()
     if _yourmt3_available():
         try:
             return transcribe_with_yourmt3(audio_path)
         except Exception:
+            logger.warning("YourMT3+ failed, falling back to Basic Pitch", exc_info=True)
             release_transcriber_vram()
-    try:
-        import hf_midi_transcription  # noqa: F401
-
-        return transcribe_with_guitar_model(audio_path, checkpoint="guitar-fl.pth")
-    except Exception:
-        release_transcriber_vram()
-        return transcribe_with_basic_pitch(
-            audio_path,
-            onset_threshold=onset_threshold,
-            frame_threshold=frame_threshold,
-            minimum_note_length_ms=minimum_note_length_ms,
-            minimum_frequency=minimum_frequency,
-            maximum_frequency=maximum_frequency,
-        )
+    return transcribe_with_basic_pitch(
+        audio_path,
+        onset_threshold=onset_threshold,
+        frame_threshold=frame_threshold,
+        minimum_note_length_ms=minimum_note_length_ms,
+        minimum_frequency=minimum_frequency,
+        maximum_frequency=maximum_frequency,
+    )
 
 
 def estimate_audio_tempo(audio_path: Path, *, start_bpm: float = 85.0) -> float | None:

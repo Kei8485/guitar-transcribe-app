@@ -158,3 +158,90 @@ def test_dp_fret_assigner_supports_per_bar_anchors():
     bar1_frets = [n.fret for b in assigned[1].beats for n in b.notes]
     assert all(4 <= f <= 9 for f in bar0_frets), f"Bar 0 expected 5-box, got {bar0_frets}"
     assert all(11 <= f <= 16 for f in bar1_frets), f"Bar 1 expected 12-box, got {bar1_frets}"
+
+
+def test_dp_fret_assigner_stationary_box_beats_diagonal_slide():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Lick 01 Bars 1-2 pattern: Am7 (A3, C4, E4, G4) -> Gm7 (G3, Bb3, D4, F4)
+    pitches = [57, 60, 64, 67, 55, 58, 62, 65]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    assigned = DpFretAssigner(mode="adaptive").assign(bars, standard, capo=0)
+    bar1_pairs = [(n.string, n.fret) for b in assigned[0].beats for n in b.notes][:4]
+    assert bar1_pairs == [(4, 7), (3, 5), (2, 5), (2, 8)], (
+        f"Expected Bar 1 inside 5-8 box [(4,7),(3,5),(2,5),(2,8)], got {bar1_pairs}"
+    )
+
+
+def test_dp_fret_assigner_beginner_mode_prefers_open_and_low_frets():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Open E minor pentatonic pitches: E2(40), G2(43), A2(45), B2(47), D3(50), E3(52), G3(55)
+    pitches = [40, 43, 45, 47, 50, 52, 55]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0)
+    assigned = DpFretAssigner(mode="beginner").assign(bars, standard, capo=0)
+    frets = [n.fret for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert all(f <= 3 for f in frets), f"Expected low frets <= 3 in beginner mode, got {frets}"
+    assert 0 in frets, f"Expected open strings in beginner mode, got {frets}"
+
+
+def test_dp_fret_assigner_legato_mode_prefers_same_string_run():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Ascending run: E4(64) -> F#4(66) -> G#4(68) fits on B string (7-9-11) or G string (9-11-13)
+    pitches = [64, 66, 68, 66, 64]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    assigned = DpFretAssigner(mode="legato").assign(bars, standard, capo=0)
+    strings = [n.string for bar in assigned for bt in bar.beats for n in bt.notes]
+    assert len(set(strings)) == 1, f"Expected legato run on single string, got strings={strings}"
+
+
+def test_dp_fret_assigner_visual_hints_none_is_identical():
+    standard = [40, 45, 50, 55, 59, 64]
+    pitches = [67, 69, 72, 74, 76]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars_a = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    bars_b = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    res_a = DpFretAssigner(mode="adaptive").assign(bars_a, standard, capo=0)
+    res_b = DpFretAssigner(mode="adaptive").assign(bars_b, standard, capo=0, visual_hints=None)
+    sf_a = [(n.string, n.fret) for b in res_a for bt in b.beats for n in bt.notes]
+    sf_b = [(n.string, n.fret) for b in res_b for bt in b.beats for n in bt.notes]
+    assert sf_a == sf_b
+
+
+def test_dp_fret_assigner_visual_hints_pulls_into_12_15_box_and_respects_conf_gate():
+    standard = [40, 45, 50, 55, 59, 64]
+    # Lick 2 Bar 1 pitches: G4(67), A4(69), C5(72), D5(74), E5(76) -> G:12, G:14, B:13, B:15, e:12
+    pitches = [67, 69, 72, 74, 76]
+    notes = [
+        RawNote(pitch=p, start_sec=i * 0.25, end_sec=i * 0.25 + 0.22, confidence=0.9)
+        for i, p in enumerate(pitches)
+    ]
+    bars_hi = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    bars_lo = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    bars_none = quantize_to_bars(notes, bpm=120.0, is_lead=True)
+    hi_hints = {(0, i): (12.0, 15.0, 0.85) for i in range(len(bars_hi[0].beats))}
+    lo_hints = {(0, i): (12.0, 15.0, 0.40) for i in range(len(bars_lo[0].beats))}
+
+    res_hi = DpFretAssigner(mode="adaptive").assign(bars_hi, standard, capo=0, visual_hints=hi_hints)
+    res_lo = DpFretAssigner(mode="adaptive").assign(bars_lo, standard, capo=0, visual_hints=lo_hints)
+    res_none = DpFretAssigner(mode="adaptive").assign(bars_none, standard, capo=0)
+
+    sf_hi = [(n.string, n.fret) for b in res_hi for bt in b.beats for n in bt.notes]
+    sf_lo = [(n.string, n.fret) for b in res_lo for bt in b.beats for n in bt.notes]
+    sf_none = [(n.string, n.fret) for b in res_none for bt in b.beats for n in bt.notes]
+
+    assert sf_hi == [(3, 12), (3, 14), (2, 13), (2, 15), (1, 12)], f"Got {sf_hi}"
+    assert sf_lo == sf_none, "Low-confidence visual hints (<0.6) must have zero effect"

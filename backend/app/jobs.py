@@ -9,7 +9,7 @@ from typing import Callable, Literal
 import uuid
 
 from app.storage import LocalStorageService, transcode_to_mp3
-from pipeline.cli import transcribe_file_to_score
+from pipeline.cli import VIDEO_EXTENSIONS, transcribe_file_to_score
 from pipeline.frets import FretMode
 from pipeline.score import Score
 from pipeline.transcribe import TranscriberBackend
@@ -65,6 +65,7 @@ def _default_pipeline_runner(
     transcode_to_mp3(upload_path, original_mp3)
 
     stems_dir = job_dir / "stems"
+    video_input = upload_path if upload_path.suffix.lower() in VIDEO_EXTENSIONS else None
     score = transcribe_file_to_score(
         original_mp3,
         title=options.title,
@@ -76,6 +77,7 @@ def _default_pipeline_runner(
         skip_separation=options.skip_separation,
         allow_no_guitar=options.allow_no_guitar,
         stems_dir=stems_dir if not options.skip_separation else None,
+        video_path=video_input,
         on_stage=on_progress,
     )
 

@@ -6,7 +6,9 @@ import shutil
 import tempfile
 from typing import Callable
 
+from pipeline.bass_voice import split_bass_voice
 from pipeline.beats import BeatTrackResult, track_beats, warp_notes_to_downbeats
+from pipeline.cadence import refine_cadence
 from pipeline.cleanup import cleanup_notes
 from pipeline.frets import COMMON_TUNINGS, DpFretAssigner, FretAssigner, FretMode, detect_tuning
 from pipeline.key import detect_key
@@ -20,8 +22,13 @@ from pipeline.quantize import (
 )
 from pipeline.score import RawNote, Score, SyncPoint, TempoInfo, Track
 from pipeline.separate import SeparationResult, separate_guitar_stem
+from pipeline.subdivision import align_subdivision_runs
+from pipeline.sustain import filter_sustain
 from pipeline.techniques import annotate_techniques_from_audio
 from pipeline.transcribe import TranscriberBackend, estimate_audio_tempo, transcribe_audio
+from pipeline.video_tracker import build_visual_hints_for_bars, track_video_fretboard
+
+VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"})
 
 TUNING_PRESETS: dict[str, tuple[str, list[int]]] = {
     "standard": COMMON_TUNINGS[0],
@@ -46,6 +53,8 @@ def build_score_from_notes(
     anchor_fret: int | None = None,
     sync_bars: bool = False,
     beat_track: BeatTrackResult | None = None,
+    sustain_audio: Path | None = None,
+    separated_mix: bool = False,
 ) -> Score:
     """Run cleanup -> Lead/Rhythm split -> quantize -> tuning & frets -> key -> Score."""
     if anchor_fret is not None and not (0 <= anchor_fret <= 20):
@@ -68,17 +77,31 @@ def build_score_from_notes(
             "No guitar detected (too few valid guitar notes after cleanup)."
         )
 
+    if sustain_audio is not None:
+        merged = filter_sustain(cleaned, sustain_audio)
+        if len(merged) >= 5:
+            cleaned = merged
+
     bar_sync_points: list[SyncPoint] | None = None
+    used_neural_downbeats = False
     if bpm is not None:
         detected_bpm = float(bpm)
         grid_offset = float(offset_sec) if offset_sec is not None else max(0.0, cleaned[0].start_sec)
         if sync_bars:
+            if (
+                offset_sec is not None
+                and not separated_mix
+                and sustain_audio is not None
+                and time_signature == (4, 4)
+            ):
+                detected_bpm, grid_offset = refine_cadence(cleaned, detected_bpm, grid_offset)
             cleaned, grid_offset, bar_sync_points = align_notes_to_bar_sync_points(
                 cleaned, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
             )
     elif beat_track is not None and beat_track.downbeats:
         detected_bpm = beat_track.bpm
         time_signature = beat_track.time_signature
+        used_neural_downbeats = True
         cleaned, grid_offset, bar_sync_points = warp_notes_to_downbeats(
             cleaned, beat_track.downbeats, detected_bpm, time_signature=time_signature
         )
@@ -92,7 +115,23 @@ def build_score_from_notes(
             cleaned, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature
         )
 
+    if (
+        not separated_mix
+        and sync_bars
+        and not used_neural_downbeats
+        and sustain_audio is not None
+        and time_signature == (4, 4)
+    ):
+        cleaned = align_subdivision_runs(cleaned, detected_bpm, grid_offset)
+
     lead_raw, rhythm_raw = split_lead_rhythm(cleaned)
+    if (
+        separated_mix
+        and used_neural_downbeats
+        and sustain_audio is not None
+        and time_signature == (4, 4)
+    ):
+        lead_raw, rhythm_raw = split_bass_voice(lead_raw, rhythm_raw, detected_bpm)
 
     lead_bars = quantize_to_bars(
         lead_raw, bpm=detected_bpm, offset_sec=grid_offset, time_signature=time_signature, is_lead=True
@@ -172,9 +211,10 @@ def transcribe_file_to_score(
     skip_separation: bool = False,
     allow_no_guitar: bool = False,
     use_beat_this: bool = True,
-    slow_mo_factor: float = 0.75,
+    slow_mo_factor: float | None = None,
     detect_techniques: bool = True,
     stems_dir: Path | None = None,
+    video_path: Path | None = None,
     on_stage: Callable[[str, int], None] | None = None,
     transcriber: Callable[[Path], list[RawNote]] | None = None,
     separator: Callable[[Path, Path], SeparationResult] | None = None,
@@ -197,6 +237,8 @@ def transcribe_file_to_score(
     try:
         # Stage 1: Separate guitar stem (BS-Roformer-SW) unless skipped
         transcription_audio = audio_path
+        is_separated_mix = not skip_separation
+        sep_res: SeparationResult | None = None
         if not skip_separation:
             if on_stage is not None:
                 on_stage("separating", 25)
@@ -210,15 +252,22 @@ def transcribe_file_to_score(
                 sep_res = separator(audio_path, stem_out_dir)
             else:
                 sep_res = separate_guitar_stem(audio_path, stem_out_dir, allow_no_guitar=allow_no_guitar)
-            transcription_audio = sep_res.guitar_stem
-            if stems_dir is not None and transcription_audio.parent != stems_dir:
-                dest = stems_dir / transcription_audio.name
-                shutil.copy2(transcription_audio, dest)
-                transcription_audio = dest
+            if sep_res.is_solo_guitar:
+                is_separated_mix = False
+                transcription_audio = audio_path
+            else:
+                transcription_audio = sep_res.guitar_stem
+                if stems_dir is not None and transcription_audio.parent != stems_dir:
+                    dest = stems_dir / transcription_audio.name
+                    shutil.copy2(transcription_audio, dest)
+                    transcription_audio = dest
 
         # Stage 2: Neural beat & downbeat tracking on full mixes (skip on drumless solo guitar clips)
         beat_res: BeatTrackResult | None = None
-        if bpm is None and use_beat_this and (not skip_separation or beat_tracker is not None):
+        if bpm is None and use_beat_this and (
+            is_separated_mix
+            or (beat_tracker is not None and not (sep_res is not None and sep_res.is_solo_guitar))
+        ):
             if on_stage is not None:
                 on_stage("tracking_beats", 55)
             if beat_tracker is not None:
@@ -229,10 +278,13 @@ def transcribe_file_to_score(
                 except Exception:
                     beat_res = None
 
-        # Stage 3: Transcribe guitar stem (0.75x pitch-preserving slow-mo for YourMT3+ / auto)
+        # Stage 3: Keep Auto at native speed. YourMT3+ benefits from stretching
+        # on some separated mixes, but can lose the opening of already slow solos.
         if on_stage is not None:
             on_stage("transcribing", 75)
-        effective_slow = slow_mo_factor if backend in ("auto", "yourmt3") else 1.0
+        effective_slow = slow_mo_factor
+        if effective_slow is None:
+            effective_slow = 0.75 if backend == "yourmt3" and is_separated_mix else 1.0
         raw_notes = (
             transcriber(transcription_audio)
             if transcriber is not None
@@ -261,6 +313,11 @@ def transcribe_file_to_score(
                 resolved_offset = None
                 should_sync = True
 
+        sustain_audio = (
+            transcription_audio
+            if transcriber is None and backend in ("auto", "guitar_fl")
+            else None
+        )
         score = build_score_from_notes(
             raw_notes,
             title=title or audio_path.stem,
@@ -272,7 +329,49 @@ def transcribe_file_to_score(
             anchor_fret=anchor_fret,
             sync_bars=should_sync,
             beat_track=beat_res,
+            sustain_audio=sustain_audio,
+            separated_mix=is_separated_mix,
         )
+
+        # Stage 3b: Optional CPU video fretboard tracking for video uploads (soft DP fret prior)
+        effective_video = video_path or (
+            audio_path if audio_path.suffix.lower() in VIDEO_EXTENSIONS else None
+        )
+        if (
+            effective_video is not None
+            and effective_video.is_file()
+            and transcriber is None
+            and score.tracks
+            and score.tracks[0].bars
+        ):
+            if on_stage is not None:
+                on_stage("tracking_video", 85)
+            try:
+                ref_sync = audio_path if effective_video != audio_path else None
+                sidecar = track_video_fretboard(effective_video, ref_audio_path=ref_sync)
+                if sidecar.observations:
+                    visual_hints = build_visual_hints_for_bars(
+                        score.tracks[0].bars,
+                        sidecar,
+                        bpm=score.tempo.bpm,
+                        offset_sec=score.tempo.offset_sec,
+                        time_signature=score.time_signature,
+                        sync_points=score.sync_points,
+                    )
+                    if visual_hints:
+                        assigner = DpFretAssigner(
+                            prefer_closed_position=(fret_mode != "beginner"),
+                            mode=fret_mode,
+                            anchor_fret=anchor_fret,
+                        )
+                        score.tracks[0].bars = assigner.assign(
+                            score.tracks[0].bars,
+                            score.tuning,
+                            score.capo,
+                            visual_hints=visual_hints,
+                        )
+            except Exception:
+                pass
 
         # Stage 4: Optional DSP technique annotation (bends, vibrato, slides, hammer-ons/pull-offs)
         if detect_techniques and transcriber is None and score.tracks and transcription_audio.exists():
@@ -311,7 +410,7 @@ def main() -> None:
         "--model",
         choices=["auto", "yourmt3", "guitar_fl", "guitar_gaps", "basic_pitch"],
         default="auto",
-        help="Transcription model backend (default: auto -> YourMT3+ > guitar_fl > basic_pitch)",
+        help="Transcription model backend (default: auto -> guitar_fl > YourMT3+ > basic_pitch)",
     )
     parser.add_argument(
         "--fret-mode",

@@ -88,6 +88,167 @@ def _phrase_openers(notes: list[RawNote]) -> tuple[float, list[float]]:
     return start_floor, openers
 
 
+def _infer_pickup_bar_offset(
+    ordered: list[RawNote],
+    start_floor: float,
+    bpm: float,
+    base_offset: float,
+    time_signature: tuple[int, int] = (4, 4),
+    openers: list[float] | None = None,
+) -> float:
+    """Conservatively infer a solo pickup (anacrusis) bar-0 offset from rhythmic evidence.
+
+    Looks for an opening fast run (>=3 consecutive short onset events at ~16th-note speed,
+    optionally followed by a single 8th-note step) that lands on a clearly sustained note
+    (or connected ascending split bend) within the first bar, verified against subsequent
+    phrase openers so an already on-beat passage is not shifted on weak evidence.
+    """
+    quarter_sec = 60.0 / max(20.0, bpm)
+    beats_per_bar = time_signature[0] * (4.0 / max(1, time_signature[1]))
+    bar_sec = beats_per_bar * quarter_sec
+
+    active = [n for n in ordered if n.start_sec >= start_floor - 0.02]
+    if len(active) < 4:
+        return base_offset
+
+    # Group simultaneous notes (<35ms apart) into single onset events so chords
+    # are never mistaken for fast melodic runs.
+    events: list[tuple[float, float, int]] = []  # (start_sec, raw_end_sec, top_pitch)
+    for n in active:
+        if events and (n.start_sec - events[-1][0]) < 0.035:
+            s0, e0, p0 = events[-1]
+            events[-1] = (s0, max(e0, n.end_sec), max(p0, n.pitch))
+        else:
+            events.append((n.start_sec, n.end_sec, n.pitch))
+
+    window_len = sum(1 for s, _, _ in events if (s - start_floor) <= bar_sec * 0.90)
+    if window_len < 4:
+        return base_offset
+
+    # Cap each event's duration by the next onset to ignore overlapping pitch-tracker tails.
+    eff_durs: list[float] = []
+    for i, (s, e, _) in enumerate(events):
+        raw_dur = max(0.0, e - s)
+        if i + 1 < len(events):
+            eff_durs.append(min(raw_dur, max(0.0, events[i + 1][0] - s)))
+        else:
+            eff_durs.append(raw_dur)
+
+    max_fast_ioi = quarter_sec * 0.40
+    max_fast_dur = quarter_sec * 0.50
+    max_eighth_ioi = quarter_sec * 0.68
+    max_eighth_dur = quarter_sec * 0.68
+    min_pickup_span = quarter_sec * 0.50
+    max_pickup_span = max(min_pickup_span, (beats_per_bar - 0.5) * quarter_sec)
+
+    def _landing_dur(idx: int, med_run_ioi: float) -> float:
+        direct = eff_durs[idx]
+        if idx + 1 < len(events):
+            s0, e0, p0 = events[idx]
+            s1, e1, p1 = events[idx + 1]
+            if (s1 - e0) <= 0.05 and 1 <= (p1 - p0) <= 3:
+                # Fold an immediately contiguous same-pitch re-trigger of the target note
+                end_idx = idx + 1
+                while (
+                    end_idx + 1 < len(events)
+                    and events[end_idx + 1][2] == p1
+                    and (events[end_idx + 1][0] - events[end_idx][1]) <= 0.05
+                ):
+                    end_idx += 1
+                target_end = min(events[end_idx][1], events[end_idx + 1][0]) if end_idx + 1 < len(events) else events[end_idx][1]
+                target_dur = max(0.0, target_end - s1)
+                combined = max(0.0, target_end - s0)
+                # Require a genuinely sustained target (>=0.70 quarter beat) so an ordinary 8th note is not treated as a bend
+                if target_dur >= max(0.24, 0.70 * quarter_sec, 1.8 * med_run_ioi) and combined > direct:
+                    return combined
+        return direct
+
+    candidates: list[tuple[float, float, bool, float, float]] = []
+    for idx in range(3, window_len):
+        landing_start = events[idx][0]
+        pickup_span = landing_start - start_floor
+        if pickup_span < min_pickup_span or pickup_span > max_pickup_span:
+            continue
+
+        k = idx - 1
+        used_pre_eighth = False
+        if k >= 0:
+            ioi = events[k + 1][0] - events[k][0]
+            gap = events[k + 1][0] - events[k][1]
+            if max_fast_ioi < ioi <= max_eighth_ioi and eff_durs[k] <= max_eighth_dur and gap < 0.12:
+                used_pre_eighth = True
+                k -= 1
+
+        run_durs: list[float] = []
+        run_iois: list[float] = []
+        while k >= 0:
+            ioi = events[k + 1][0] - events[k][0]
+            gap = events[k + 1][0] - events[k][1]
+            if ioi <= max_fast_ioi and eff_durs[k] <= max_fast_dur and gap < 0.12:
+                run_durs.append(eff_durs[k])
+                run_iois.append(ioi)
+                k -= 1
+            else:
+                break
+
+        if len(run_iois) < 3:
+            continue
+
+        med_run_dur = median(run_durs)
+        med_run_ioi = median(run_iois)
+        ldur = _landing_dur(idx, med_run_ioi)
+        if ldur >= max(0.28, 0.65 * quarter_sec, 1.8 * med_run_dur, 1.8 * med_run_ioi):
+            candidates.append((landing_start - bar_sec, ldur, used_pre_eighth, med_run_dur, med_run_ioi))
+
+    if not candidates:
+        return base_offset
+
+    if openers is None:
+        _, openers = _phrase_openers(ordered)
+    subsequent_openers = [t for t in openers if t > start_floor + bar_sec * 0.90]
+
+    def _phrase_align_err(off: float, targets: list[float]) -> float:
+        err = 0.0
+        for t in targets:
+            beat = (t - off) / quarter_sec
+            q_dist = abs(beat - round(beat))
+            bar_dist = min(beat % beats_per_bar, beats_per_bar - (beat % beats_per_bar))
+            err += q_dist * 1.5 + (0.0 if bar_dist < 0.25 else 0.5)
+        return err / len(targets)
+
+    if subsequent_openers:
+        base_err = _phrase_align_err(base_offset, subsequent_openers)
+        best_off: float | None = None
+        best_score = float("inf")
+        for cand_off, ldur, used_pre_eighth, _, _ in candidates:
+            cand_err = _phrase_align_err(cand_off, subsequent_openers)
+            if cand_err > base_err + 0.10:
+                continue
+            if base_err <= 0.25 and cand_err >= base_err - 0.10:
+                continue
+            score = cand_err - min(0.35, (ldur / quarter_sec) * 0.15) + (0.04 if used_pre_eighth else 0.0)
+            if score < best_score - 1e-5:
+                best_score = score
+                best_off = cand_off
+        if best_off is not None:
+            return best_off
+        # Retain veto when base_offset clearly aligns with subsequent phrase openers;
+        # otherwise treat offbeat subsequent openers as weak evidence and fall back to strong pickup check.
+        if base_err <= 0.35:
+            return base_offset
+
+    # Without subsequent phrase openers, require strong sustain to avoid shifting on weak evidence.
+    strong = [
+        (cand_off, ldur, used_pre_eighth)
+        for cand_off, ldur, used_pre_eighth, med_run_dur, med_run_ioi in candidates
+        if ldur >= max(0.35, 0.85 * quarter_sec, 2.0 * med_run_dur, 2.0 * med_run_ioi)
+    ]
+    if not strong:
+        return base_offset
+    best_cand = max(strong, key=lambda c: (c[1] - (0.03 if c[2] else 0.0)))
+    return best_cand[0]
+
+
 def refine_tempo_and_offset(
     notes: list[RawNote],
     initial_bpm: float,
@@ -122,6 +283,26 @@ def refine_tempo_and_offset(
             if 55.0 <= cand <= 165.0:
                 centers.append(cand)
 
+    # A long run of regular attacks is a better clock than phrase breaks.
+    # Average eight intervals at a time to cancel pick jitter. Short clips or
+    # syncopated passages still use the general phase search below.
+    if len(iois) >= 16 and initial_bpm > 0:
+        center = median(iois)
+        gaps = [b - a for a, b in zip(onsets, onsets[1:])]
+        spans = [
+            (onsets[i + 8] - onsets[i]) / 8
+            for i in range(len(onsets) - 8)
+            if all(abs(g - center) <= 0.35 * center for g in gaps[i:i + 8])
+        ]
+        regular = sum(abs(g - center) <= 0.2 * center for g in gaps)
+        if len(spans) >= max(5, len(gaps) // 5) and regular >= 0.6 * len(gaps):
+            step = median(spans)
+            candidates = [60 / (step * div) for div in (1, 2, 4)]
+            plausible = [b for b in candidates if 55 <= b <= 165]
+            if plausible:
+                chosen = min(plausible, key=lambda b: abs(math.log2(b / initial_bpm)))
+                return round(chosen, 1), max(0.0, start_floor)
+
     bpm_set: set[float] = set()
     for c in centers:
         lo = max(55.0, c * 0.92)
@@ -145,10 +326,10 @@ def refine_tempo_and_offset(
         elif bpm < 62.0:
             comfort_pen = (62.0 - bpm) * 0.004
 
-        best_phi = 0.0
+        best_phi = start_floor
         best_p_err = float("inf")
         for p_idx in range(16):
-            phi = slot_sec * (p_idx / 16.0)
+            phi = start_floor + slot_sec * (p_idx / 16.0)
             perr = sum(min((t - phi) % slot_sec, slot_sec - ((t - phi) % slot_sec)) for t in onsets) / slot_sec
             if perr < best_p_err:
                 best_p_err = perr
@@ -171,7 +352,9 @@ def refine_tempo_and_offset(
                 beat = (t - off) / quarter_sec
                 q_dist = abs(beat - round(beat))
                 bar_dist = min(beat % beats_per_bar, beats_per_bar - (beat % beats_per_bar))
-                op_err += q_dist * 1.5 + (0.0 if bar_dist < 0.25 else 0.4)
+                # Smooth ramp (0 at <=0.15 beats to 0.4 at >=0.30 beats) preserves tempo-drift tolerance while removing the 0.25 cliff
+                bar_pen = min(0.4, max(0.0, (bar_dist - 0.15) / 0.15) * 0.4)
+                op_err += q_dist * 1.5 + bar_pen
 
             active_onsets = [t for t in onsets if t >= start_floor - 0.02]
             all_err = (
@@ -184,7 +367,79 @@ def refine_tempo_and_offset(
                 best_bpm = bpm
                 best_offset = off
 
-    return round(best_bpm, 1), max(0.0, best_offset)
+    refined_bpm = round(best_bpm, 1)
+    refined_offset = max(0.0, best_offset)
+    pickup_offset = _infer_pickup_bar_offset(
+        ordered, start_floor, refined_bpm, refined_offset, time_signature=time_signature, openers=openers
+    )
+    if pickup_offset < refined_offset - 1e-4:
+        run_bpm = _estimate_fast_run_bpm(ordered, start_floor, refined_bpm)
+        if run_bpm is not None and abs(run_bpm - refined_bpm) >= 1.5:
+            new_pickup_offset = _infer_pickup_bar_offset(
+                ordered, start_floor, run_bpm, refined_offset, time_signature=time_signature, openers=openers
+            )
+            if new_pickup_offset < refined_offset - 1e-4:
+                return run_bpm, new_pickup_offset
+    return refined_bpm, pickup_offset
+
+
+def _estimate_fast_run_bpm(
+    ordered: list[RawNote],
+    start_floor: float,
+    ref_bpm: float,
+) -> float | None:
+    """Estimate BPM from repeated contiguous 16th-note fast runs across the clip."""
+    quarter_sec = 60.0 / max(20.0, ref_bpm)
+    min_fast_ioi = max(0.06, quarter_sec * 0.18)
+    max_fast_ioi = quarter_sec * 0.40
+
+    active = [n for n in ordered if n.start_sec >= start_floor - 0.02]
+    if len(active) < 8:
+        return None
+
+    events: list[tuple[float, float]] = []
+    for n in active:
+        if events and (n.start_sec - events[-1][0]) < 0.035:
+            events[-1] = (events[-1][0], max(events[-1][1], n.end_sec))
+        else:
+            events.append((n.start_sec, n.end_sec))
+
+    runs: list[list[float]] = []
+    cur_run: list[float] = []
+    for i in range(len(events) - 1):
+        ioi = events[i + 1][0] - events[i][0]
+        gap = events[i + 1][0] - events[i][1]
+        if min_fast_ioi <= ioi <= max_fast_ioi and gap < 0.12:
+            cur_run.append(ioi)
+        else:
+            if len(cur_run) >= 3:
+                runs.append(cur_run)
+            cur_run = []
+    if len(cur_run) >= 3:
+        runs.append(cur_run)
+
+    if len(runs) < 2:
+        return None
+
+    all_iois = [ioi for r in runs for ioi in r]
+    if len(all_iois) < 6:
+        return None
+
+    med_ioi = median(all_iois)
+    inliers = [x for x in all_iois if abs(x - med_ioi) <= 0.20 * med_ioi]
+    if len(inliers) < 0.65 * len(all_iois):
+        return None
+
+    step = median(inliers)
+    opening_step = median(runs[0])
+    if abs(step - opening_step) > 0.05 * opening_step:
+        return None
+    run_bpm = round(60.0 / (step * 4.0), 1)
+    if not (55.0 <= run_bpm <= 165.0):
+        return None
+    if not (ref_bpm * 0.85 <= run_bpm <= ref_bpm * 1.15):
+        return None
+    return run_bpm
 
 
 def align_notes_to_bar_sync_points(
@@ -216,7 +471,13 @@ def align_notes_to_bar_sync_points(
         return active, offset_sec, [SyncPoint(bar=0, timeSec=0.0)]
 
     deltas = [round(-0.22 + i * 0.02, 2) for i in range(23)]
-    states = [[max(0.0, offset_sec + b * bar_sec + d) for d in deltas] for b in range(n_bars + 1)]
+    states = [
+        [
+            (offset_sec + b * bar_sec + d) if offset_sec < 0.0 else max(0.0, offset_sec + b * bar_sec + d)
+            for d in deltas
+        ]
+        for b in range(n_bars + 1)
+    ]
     dp: list[list[float]] = [[0.0] * len(deltas) for _ in range(n_bars + 1)]
     bp: list[list[int]] = [[-1] * len(deltas) for _ in range(n_bars + 1)]
     sustained_onsets = [n.start_sec for n in active if n.duration_sec >= 0.16]
@@ -227,10 +488,13 @@ def align_notes_to_bar_sync_points(
             return 1e6
         loc_s16 = b_len / slots_per_bar
         in_bar = [n.start_sec for n in active if t0 - loc_s16 * 0.45 <= n.start_sec < t1 - loc_s16 * 0.45]
+        # A rest or a lone onset gives too little evidence for a sudden tempo change.
+        excess_slots = max(0.0, abs(b_len - bar_sec) / slot_sec - 1.0)
+        sparse_penalty = 5.0 * excess_slots**2 if len(in_bar) <= 1 else 0.0
         if not in_bar:
-            return 0.0
+            return sparse_penalty
         phase_err = sum(abs((t - t0) / loc_s16 - round((t - t0) / loc_s16)) for t in in_bar) / len(in_bar)
-        return phase_err * 2.0
+        return phase_err * 2.0 + sparse_penalty
 
     def node_bonus(t: float) -> float:
         if any(abs(t - op) < 0.06 for op in openers):
@@ -336,7 +600,7 @@ def _try_triplet_beat(
         else:
             groups.append([n])
 
-    if len(groups) not in (3, 5, 6):
+    if len(groups) not in (3, 4, 5, 6):
         return None
 
     sub_div = 3 if len(groups) == 3 else 6
@@ -351,7 +615,11 @@ def _try_triplet_beat(
     distinct_pitches = {n.pitch for g in groups for n in g}
     if len(distinct_pitches) < 2 and trip_err >= 0.10:
         return None
-    if trip_err >= 0.16 or trip_err * 1.30 >= sixteenth_err:
+    if len(groups) == 4:
+        # Four notes default to straight 16ths unless they lock tightly onto a multi-pitch sextuplet run.
+        if len(distinct_pitches) < 2 or trip_err >= 0.09 or trip_err * 1.80 >= sixteenth_err:
+            return None
+    elif trip_err >= 0.16 or trip_err * 1.30 >= sixteenth_err:
         return None
 
     # Map groups to triplet slots 0..sub_div-1
@@ -360,7 +628,13 @@ def _try_triplet_beat(
         idx = max(0, min(sub_div - 1, round((g[0].start_sec - beat_start_sec) / trip_step)))
         buckets[idx].extend(g)
 
-    if len(buckets) < 3:
+    if len(groups) == 4:
+        if len(buckets) < 4:
+            return None
+        # Require >= 3 consecutive sextuplet slots so swung 16ths ({0,1,3,4}) cannot trigger.
+        if not any(s in buckets and (s + 1) in buckets and (s + 2) in buckets for s in range(sub_div - 2)):
+            return None
+    elif len(buckets) < 3:
         return None
 
     out: list[Beat] = []
@@ -391,42 +665,112 @@ def _try_32nd_beat(
     beat_start_sec: float,
     quarter_sec: float,
 ) -> list[Beat] | None:
-    """Detect fast 32nd-note runs (5..8 notes in a single quarter beat) so notes aren't dropped."""
-    if not (5 <= len(beat_notes) <= 8):
+    """Detect fast 32nd-note runs (4..8 onset groups in a single quarter beat) so notes aren't dropped."""
+    if len(beat_notes) < 4:
         return None
     step32 = quarter_sec / 8.0
-    ordered = sorted(beat_notes, key=lambda n: (n.start_sec, -n.confidence))
+    step16 = quarter_sec / 4.0
+    group_tol = min(0.025, step32 * 0.45)
+
+    ordered = sorted(beat_notes, key=lambda n: (n.start_sec, n.pitch))
+    groups: list[list[RawNote]] = []
+    for rn in ordered:
+        if groups and (rn.start_sec - groups[-1][0].start_sec) < group_tol:
+            groups[-1].append(rn)
+        else:
+            groups.append([rn])
+
+    if not (4 <= len(groups) <= 8):
+        return None
+
+    if len(groups) == 4:
+        onsets = [g[0].start_sec - beat_start_sec for g in groups]
+        iois = [onsets[i + 1] - onsets[i] for i in range(len(onsets) - 1)]
+        is_32nd = [0.55 * step32 <= dt <= 1.45 * step32 for dt in iois]
+        max_consec = 0
+        run = 0
+        for flag in is_32nd:
+            run = run + 1 if flag else 0
+            if run > max_consec:
+                max_consec = run
+        if max_consec < 2:
+            return None
+        err32 = sum(abs(t / step32 - round(t / step32)) for t in onsets) / len(onsets)
+        err16 = sum(abs(t / step16 - round(t / step16)) for t in onsets) / len(onsets)
+        if err32 >= 0.22 or err32 * 1.4 >= err16:
+            return None
+
     # Order-preserving monotonic slot assignment in 0..7
     assigned_idx: list[int] = []
-    for i, rn in enumerate(ordered):
-        desired = max(0, min(7, round((rn.start_sec - beat_start_sec) / step32)))
+    for i, grp in enumerate(groups):
+        desired = max(0, min(7, round((grp[0].start_sec - beat_start_sec) / step32)))
         min_allowed = assigned_idx[-1] + 1 if assigned_idx else 0
-        max_allowed = 7 - (len(ordered) - 1 - i)
+        max_allowed = 7 - (len(groups) - 1 - i)
         assigned_idx.append(max(min_allowed, min(max_allowed, desired)))
 
-    slots: list[RawNote | None] = [None] * 8
-    for idx, rn in zip(assigned_idx, ordered, strict=True):
-        slots[idx] = rn
+    slots: list[list[RawNote] | None] = [None] * 8
+    for idx, grp in zip(assigned_idx, groups, strict=True):
+        slots[idx] = grp
 
+    # Emit notes without cluttered 32nd rests between them (sustain each note to the next)
     beats_out: list[Beat] = []
-    for i, rn in enumerate(slots):
-        if rn is None:
-            beats_out.append(Beat(duration=32, rest=True, notes=[]))
-        else:
+    cur = 0
+    while cur < 8:
+        grp = slots[cur]
+        if grp is None:
+            nxt = next((k for k in range(cur + 1, 8) if slots[k] is not None), 8)
+            span = nxt - cur
+            while span > 0:
+                if span >= 4:
+                    beats_out.append(Beat(duration=8, rest=True, notes=[]))
+                    span -= 4
+                elif span >= 2:
+                    beats_out.append(Beat(duration=16, rest=True, notes=[]))
+                    span -= 2
+                else:
+                    beats_out.append(Beat(duration=32, rest=True, notes=[]))
+                    span -= 1
+            cur = nxt
+            continue
+
+        by_pitch: dict[int, RawNote] = {}
+        for rn in grp:
+            if rn.pitch not in by_pitch or rn.confidence > by_pitch[rn.pitch].confidence:
+                by_pitch[rn.pitch] = rn
+        chord_notes = sorted(by_pitch.values(), key=lambda x: x.pitch)[:6]
+
+        nxt = next((k for k in range(cur + 1, 8) if slots[k] is not None), 8)
+        span = nxt - cur
+        first = True
+        while span > 0:
+            if span >= 4:
+                dur: DurationVal = 8
+                step = 4
+            elif span >= 2:
+                dur = 16
+                step = 2
+            else:
+                dur = 32
+                step = 1
             beats_out.append(
                 Beat(
-                    duration=32,
+                    duration=dur,
                     notes=[
                         Note(
-                            id=f"s32-{round(beat_start_sec * 1000)}-{i}",
+                            id=f"s32-{round(beat_start_sec * 1000)}-{cur}-{span}-{ni}",
                             string=1,
                             fret=0,
                             pitch=rn.pitch,
                             confidence=round(rn.confidence, 3),
+                            tie=True if not first else None,
                         )
+                        for ni, rn in enumerate(chord_notes)
                     ],
                 )
             )
+            first = False
+            span -= step
+        cur = nxt
     return beats_out
 
 
@@ -490,7 +834,7 @@ def quantize_to_bars(
             in_beat = [
                 (ni, n)
                 for ni, n in enumerate(valid_notes)
-                if (b_start_sec - slot_sec * 0.35) <= n.start_sec < (b_end_sec - slot_sec * 0.35)
+                if (b_start_sec - slot_sec * 0.40) <= n.start_sec < (b_end_sec - slot_sec * 0.40)
             ]
             t_beats = _try_triplet_beat([n for _, n in in_beat], b_start_sec, quarter_sec)
             if t_beats is None:
@@ -500,14 +844,49 @@ def quantize_to_bars(
                 for ni, _ in in_beat:
                     triplet_covered_notes.add(ni)
 
-    # Map remaining notes onto 16th slots
+    # Detect predominantly 8th-note Lead passages (<25% 16th-note IOIs) so mild
+    # human laid-back/swing timing doesn't snap onto stray 16th-note off-beats.
+    prefer_eighth_grid = False
+    if is_lead and len(valid_notes) >= 8:
+        lead_onsets = sorted({round(n.start_sec, 4) for n in valid_notes})
+        lead_iois_b = [
+            (lead_onsets[i + 1] - lead_onsets[i]) / quarter_sec
+            for i in range(len(lead_onsets) - 1)
+            if (lead_onsets[i + 1] - lead_onsets[i]) >= 0.04
+        ]
+        if len(lead_iois_b) >= 6:
+            frac_16th = sum(1 for dt in lead_iois_b if dt < 0.38) / len(lead_iois_b)
+            prefer_eighth_grid = frac_16th < 0.25
+
+    # Map remaining notes onto 16th slots (snapping to 8th slots on 8th-note passages)
     slot_buckets: dict[int, list[RawNote]] = defaultdict(list)
     max_end_slot = max((q + 4 for q in triplet_beats), default=0)
+    # Precompute which 8th-note slots already have a tightly aligned note (within 0.12 beats)
+    # so a laid-back/extra 16th note never steals an 8th-note slot from a real on-beat note.
+    claimed_eighth_slots: set[int] = set()
+    if prefer_eighth_grid:
+        for ni, n in enumerate(valid_notes):
+            if ni in triplet_covered_notes:
+                continue
+            rel_b = max(0.0, n.start_sec - offset_sec) / quarter_sec
+            nearest_8 = 2 * round(rel_b * 2.0)
+            if abs(rel_b - nearest_8 * 0.25) <= 0.12:
+                claimed_eighth_slots.add(nearest_8)
+
     for ni, n in enumerate(valid_notes):
         if ni in triplet_covered_notes:
             continue
         rel_start = max(0.0, n.start_sec - offset_sec)
         slot_idx = round(rel_start / slot_sec)
+        if prefer_eighth_grid and (slot_idx % 2 == 1):
+            eighth_slot = 2 * round(rel_start / (2.0 * slot_sec))
+            if (
+                eighth_slot not in claimed_eighth_slots
+                and abs((rel_start / quarter_sec) - (eighth_slot * 0.25)) <= 0.22
+            ):
+                existing = slot_buckets.get(eighth_slot)
+                if not existing or all(abs(n.start_sec - prev.start_sec) < 0.045 for prev in existing):
+                    slot_idx = eighth_slot
         dur_slots = max(1, round(n.duration_sec / slot_sec))
         max_end_slot = max(max_end_slot, slot_idx + dur_slots)
         slot_buckets[slot_idx].append(n)

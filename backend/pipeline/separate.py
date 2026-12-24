@@ -18,6 +18,8 @@ class SeparationResult:
     rms_db: float
     active_ratio: float
     model_used: str
+    is_solo_guitar: bool = False
+    non_guitar_rms_db: float | None = None
 
 
 def _release_vram() -> None:
@@ -73,7 +75,9 @@ def _match_guitar_stem(paths: list[Path]) -> Path | None:
     return next((p for p in paths if p.exists() and p.stem.lower() == "guitar"), None)
 
 
-def _run_audio_separator(audio_path: Path, out_dir: Path, model_name: str) -> Path:
+def _run_audio_separator_with_stats(
+    audio_path: Path, out_dir: Path, model_name: str
+) -> tuple[Path, float | None, float | None]:
     from audio_separator.separator import Separator
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -100,11 +104,25 @@ def _run_audio_separator(audio_path: Path, out_dir: Path, model_name: str) -> Pa
     if guitar_path is None:
         raise RuntimeError(f"Model {model_name} did not produce a guitar stem in {out_dir}")
 
-    # Remove non-guitar stems to save disk space
+    # Measure non-guitar stem energy to detect drumless solo guitar, then remove to save disk space
+    max_other_rms_db: float | None = None
+    max_other_active: float | None = None
     for p in resolved:
         if p != guitar_path and p.exists():
+            _, other_rms_db, other_active = check_guitar_presence(p)
+            max_other_rms_db = (
+                other_rms_db if max_other_rms_db is None else max(max_other_rms_db, other_rms_db)
+            )
+            max_other_active = (
+                other_active if max_other_active is None else max(max_other_active, other_active)
+            )
             p.unlink(missing_ok=True)
 
+    return guitar_path, max_other_rms_db, max_other_active
+
+
+def _run_audio_separator(audio_path: Path, out_dir: Path, model_name: str) -> Path:
+    guitar_path, _, _ = _run_audio_separator_with_stats(audio_path, out_dir, model_name)
     return guitar_path
 
 
@@ -118,13 +136,19 @@ def separate_guitar_stem(
     separator_fn: Callable[[Path, Path, str], Path] | None = None,
 ) -> SeparationResult:
     """Isolate the guitar stem with BS-Roformer-SW (4 GB VRAM safe) and verify guitar presence."""
-    runner = separator_fn or _run_audio_separator
+    def _run(path: Path, dest: Path, model: str) -> tuple[Path, float | None, float | None]:
+        if separator_fn is not None:
+            return separator_fn(path, dest, model), None, None
+        return _run_audio_separator_with_stats(path, dest, model)
+
     used_model = model_name
     primary_failed = False
     guitar_stem: Path | None = None
+    max_other_rms_db: float | None = None
+    max_other_active: float | None = None
 
     try:
-        guitar_stem = runner(audio_path, out_dir, model_name)
+        guitar_stem, max_other_rms_db, max_other_active = _run(audio_path, out_dir, model_name)
     except Exception:
         if not fallback_model or fallback_model == model_name:
             raise
@@ -134,7 +158,7 @@ def separate_guitar_stem(
     if primary_failed:
         _release_vram()
         used_model = fallback_model
-        guitar_stem = runner(audio_path, out_dir, fallback_model)
+        guitar_stem, max_other_rms_db, max_other_active = _run(audio_path, out_dir, fallback_model)
 
     assert guitar_stem is not None
     has_guitar, rms_db, active_ratio = check_guitar_presence(guitar_stem)
@@ -144,9 +168,18 @@ def separate_guitar_stem(
             "Pass allow_no_guitar=True to transcribe anyway."
         )
 
+    is_solo_guitar = (
+        max_other_rms_db is not None
+        and max_other_active is not None
+        and (max_other_rms_db < -42.0 or max_other_rms_db < rms_db - 22.0)
+        and max_other_active < 0.05
+    )
+
     return SeparationResult(
         guitar_stem=guitar_stem,
         rms_db=rms_db,
         active_ratio=active_ratio,
         model_used=used_model,
+        is_solo_guitar=is_solo_guitar,
+        non_guitar_rms_db=max_other_rms_db,
     )

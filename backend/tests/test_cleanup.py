@@ -15,6 +15,16 @@ def test_cleanup_filters_range_duration_and_confidence():
     assert out[0].pitch == 64 and out[0].start_sec == 2.0
 
 
+def test_cleanup_preserves_overlapping_legato_but_removes_buried_semitone():
+    notes = [
+        RawNote(59, 0, 0.112, 0.95),
+        RawNote(60, 0.108, 0.235, 0.95),
+        RawNote(61, 0.21, 0.55, 0.95),
+        RawNote(62, 0.32, 0.41, 0.4),
+    ]
+    assert [n.pitch for n in cleanup_notes(notes)] == [59, 60, 61]
+
+
 def test_cleanup_merges_fragmented_notes():
     notes = [
         RawNote(pitch=60, start_sec=0.0, end_sec=0.2, confidence=0.7),
@@ -71,3 +81,86 @@ def test_cleanup_preserves_confident_chromatic_and_trill_runs():
     ]
     out = cleanup_notes(notes)
     assert [n.pitch for n in out] == [60, 61, 60, 61, 60]
+
+
+def test_cleanup_collapses_overlapping_wide_vibrato_preserving_preceding_note():
+    notes = [
+        RawNote(pitch=53, start_sec=10.269, end_sec=10.388, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.382, end_sec=10.470, confidence=0.79),
+        RawNote(pitch=52, start_sec=10.476, end_sec=10.590, confidence=0.79),
+        RawNote(pitch=52, start_sec=10.604, end_sec=10.686, confidence=0.80),
+        RawNote(pitch=53, start_sec=10.695, end_sec=10.793, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.795, end_sec=10.922, confidence=0.80),
+        RawNote(pitch=53, start_sec=10.915, end_sec=11.120, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.013, end_sec=11.210, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.131, end_sec=11.320, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.218, end_sec=11.338, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.334, end_sec=11.510, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.427, end_sec=11.590, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.516, end_sec=11.599, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.599, end_sec=13.030, confidence=0.80),
+    ]
+    out = cleanup_notes(notes)
+    assert out == [
+        RawNote(pitch=53, start_sec=10.269, end_sec=10.388, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.382, end_sec=13.030, confidence=0.80),
+    ]
+
+
+def test_cleanup_preserves_repeated_minor_second_dyad_and_concurrent_chord_vibrato():
+    # (a) Repeated simultaneous (52, 53) dyads (dt_start=0.005 < 0.03) stay uncollapsed
+    dyads = [
+        RawNote(pitch=p, start_sec=i * 0.22 + (0.005 if p == 53 else 0.0), end_sec=i * 0.22 + 0.18, confidence=0.85)
+        for i in range(4)
+        for p in (52, 53)
+    ]
+    out_dyads = cleanup_notes(dyads)
+    assert len(out_dyads) == 8
+
+    # (b) Overlapping 52/53 chain with a concurrent bass note (pitch=45) stays uncollapsed
+    bass = RawNote(pitch=45, start_sec=0.0, end_sec=1.5, confidence=0.90)
+    vib = [
+        RawNote(pitch=52, start_sec=0.10, end_sec=0.28, confidence=0.80),
+        RawNote(pitch=53, start_sec=0.20, end_sec=0.39, confidence=0.80),
+        RawNote(pitch=52, start_sec=0.30, end_sec=0.49, confidence=0.80),
+        RawNote(pitch=53, start_sec=0.40, end_sec=0.59, confidence=0.80),
+        RawNote(pitch=52, start_sec=0.50, end_sec=0.69, confidence=0.80),
+        RawNote(pitch=53, start_sec=0.60, end_sec=0.79, confidence=0.80),
+    ]
+    out_chord = cleanup_notes([bass, *vib])
+    assert bass in out_chord
+    assert len(out_chord) > 2
+
+
+def test_cleanup_vibrato_preserves_post_tail_attack_and_mild_legato_overlap():
+    # Fresh low-pitch attack 25ms after a sustained vibrato tail stays separate
+    post_attack = RawNote(pitch=52, start_sec=13.055, end_sec=13.300, confidence=0.80)
+    notes = [
+        RawNote(pitch=53, start_sec=10.269, end_sec=10.388, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.382, end_sec=10.470, confidence=0.79),
+        RawNote(pitch=52, start_sec=10.476, end_sec=10.590, confidence=0.79),
+        RawNote(pitch=52, start_sec=10.604, end_sec=10.686, confidence=0.80),
+        RawNote(pitch=53, start_sec=10.695, end_sec=10.793, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.795, end_sec=10.922, confidence=0.80),
+        RawNote(pitch=53, start_sec=10.915, end_sec=11.120, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.013, end_sec=11.210, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.131, end_sec=11.320, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.218, end_sec=11.338, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.334, end_sec=11.510, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.427, end_sec=11.590, confidence=0.80),
+        RawNote(pitch=53, start_sec=11.516, end_sec=11.599, confidence=0.80),
+        RawNote(pitch=52, start_sec=11.599, end_sec=13.030, confidence=0.80),
+        post_attack,
+    ]
+    assert cleanup_notes(notes) == [
+        RawNote(pitch=53, start_sec=10.269, end_sec=10.388, confidence=0.80),
+        RawNote(pitch=52, start_sec=10.382, end_sec=13.030, confidence=0.80),
+        post_attack,
+    ]
+
+    # 5 alternating semitone legato notes (100ms spacing, 140ms dur -> 28.6% overlap < 30%) stay uncollapsed
+    legato = [
+        RawNote(pitch=60 + (i % 2), start_sec=i * 0.10, end_sec=i * 0.10 + 0.14, confidence=0.90)
+        for i in range(5)
+    ]
+    assert cleanup_notes(legato) == legato
